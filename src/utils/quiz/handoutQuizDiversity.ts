@@ -43,3 +43,71 @@ export function quizStemTooCloseToSeen(stem: string, seen: Iterable<string>): bo
   }
   return false
 }
+
+function normQuizPoint(s: string): string {
+  return String(s || '')
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, '')
+    .replace(/^[：:、.．\-]+/, '')
+    .slice(0, 24)
+}
+
+/** 换说法、换题型仍算同一个考点。短名互相包含也算同一点。 */
+export function quizPointTooClose(a: string, b: string): boolean {
+  const x = normQuizPoint(a)
+  const y = normQuizPoint(b)
+  if (x.length < 2 || y.length < 2) return false
+  if (x === y) return true
+  const short = x.length < y.length ? x : y
+  const long = x.length < y.length ? y : x
+  const cjk = (short.match(/[\u4e00-\u9fff]/g) || []).length
+  if (cjk === 0 && short.length < 3) return false
+  if (cjk === 1) return false
+  return long.includes(short)
+}
+
+export function quizQuestionRepeatsPoint(term: string, stem: string, used: string[]): boolean {
+  const termN = normQuizPoint(term)
+  const stemN = normQuizPoint(stem).slice(0, 40)
+  return used.some((point) => {
+    const n = normQuizPoint(point)
+    if (n.length < 2) return false
+    if (quizPointTooClose(termN, n)) return true
+    return n.length >= 4 && stemN.includes(n)
+  })
+}
+
+function looksLikeStoredPoint(s: string): boolean {
+  const t = s.trim()
+  if (t.length < 2 || t.length > 14) return false
+  if (/[？?。！!]/.test(t)) return false
+  if (/```|<|下列|正确的是|说法/.test(t)) return false
+  if (/^(fl:|fl-quiz:|cb-quiz:|near:|term:|ask:|stem:)/.test(t)) return false
+  return true
+}
+
+/** 从历史记录里分出已考考点和旧题干。带「考点:」的优先；早期直接存的短考点名也认。 */
+export function splitHandoutQuizAvoid(raw: string[]): { points: string[]; stems: string[] } {
+  const points: string[] = []
+  const stems: string[] = []
+  const pushPoint = (value: string) => {
+    const point = value.replace(/^考点[:：]/, '').trim()
+    if (point.length < 2) return
+    if (points.some((item) => quizPointTooClose(item, point))) return
+    points.push(point)
+  }
+  for (const item of raw) {
+    const s = String(item || '').trim()
+    if (!s) continue
+    if (s.startsWith('考点:') || s.startsWith('考点：')) {
+      pushPoint(s)
+      continue
+    }
+    const left = s.split('｜')[0]?.trim() ?? ''
+    if (left && left !== s && looksLikeStoredPoint(left)) pushPoint(left)
+    if (looksLikeStoredPoint(s)) pushPoint(s)
+    else stems.push(s)
+  }
+  return { points: points.slice(-40), stems: stems.slice(-16) }
+}

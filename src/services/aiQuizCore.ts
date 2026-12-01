@@ -3,7 +3,7 @@
  * 页面请继续从 `@/services/deepseek` 引入；不要直接依赖本文件里的未导出细节。
  */
 import { normalizeQuizAvoidText } from '@/utils/quiz/handoutJsQuizRuntime'
-import { quizNearKey } from '@/utils/quiz/handoutQuizDiversity'
+import { quizNearKey, quizPointTooClose, quizQuestionRepeatsPoint, splitHandoutQuizAvoid } from '@/utils/quiz/handoutQuizDiversity'
 import { filterHandoutQuizFactConflicts } from '@/utils/quiz/handoutQuizConsistency'
 import { CHINESE_MCQ_CORRECTNESS_RULES } from '@/utils/chinese/chineseMcqAiFields'
 import { hasStoredDeepSeekApiKey } from '@/utils/app/deepseekApiKeyStore'
@@ -209,6 +209,7 @@ async function analyzeHandoutQuizScope(input: {
   material: string
   subject: string
   provider?: AiProvider
+  usedPoints?: string[]
   onProgress?: (message: string) => void
 }): Promise<HandoutQuizScope> {
   const local = localHandoutOutline(input.material)
@@ -228,11 +229,16 @@ async function analyzeHandoutQuizScope(input: {
         '3. outOfScope 写一笔带过、用来对比但没展开、或正文没有依据的概念。',
         '4. 禁止用你自己知道的常识补考点。讲义没讲的，放进 outOfScope 或直接不写。',
         '5. 若正文含多篇【讲义ID:…｜标题】，每条 inScope 开头写所属标题，不要把 A 篇的点安到 B 篇。',
+        input.usedPoints?.length
+          ? `6. 这些考点已经考过，不要写入 inScope，改列讲义里其他还没考的知识点：${input.usedPoints.join('、')}`
+          : '',
         '只输出一个 JSON 对象：{"outline":[],"inScope":[],"outOfScope":[]}',
         '',
         '讲义正文：',
         input.material,
-      ].join('\n'),
+      ]
+        .filter(Boolean)
+        .join('\n'),
       {
         system: `你是${input.subject}讲义分析老师。先看完整篇结构，只划真正讲过的考点范围。只输出 JSON 对象。`,
         temperature: 0.2,
@@ -255,7 +261,24 @@ async function analyzeHandoutQuizScope(input: {
   } catch {
     /* 结构分析失败时退回标题，仍然只按讲义标题出题 */
   }
+  if (input.usedPoints?.length) {
+    const kept: string[] = []
+    for (const point of inScope) {
+      if (input.usedPoints.some((used) => quizPointTooClose(point, used))) outOfScope.push(point)
+      else kept.push(point)
+    }
+    inScope = kept
+  }
   return { outline, inScope, outOfScope, promptBlock: scopePromptBlock({ outline, inScope, outOfScope }) }
+}
+
+function handoutUsedPointBlock(points: string[]): string {
+  if (!points.length) return ''
+  return [
+    '【已考考点】这些知识点已经考过。本轮禁止再出。换说法、换题型、换例子、换变量名，只要还是同一个知识点，都不要出：',
+    ...points.map((point) => `- ${point}`),
+    '必须改考讲义里其他还没考过的知识点。',
+  ].join('\n')
 }
 
 function unwrapHandoutScope(parsed: unknown): {
@@ -454,18 +477,22 @@ export async function requestComputerHandoutQuiz(input: {
   const { parseComputerQuizAiItem, totalComputerQuizCount, extractComputerQuizSources, materialForComputerQuiz, computerQuizTooSimilar } = await import('@/utils/computer/computerHandoutQuiz')
   const total = totalComputerQuizCount(input.counts)
   if (total <= 0) throw new Error('请至少设置 1 道题')
+  const avoidAll = (input.avoidStems ?? []).filter(Boolean)
+  const { points: usedPoints, stems: avoidStems } = splitHandoutQuizAvoid(avoidAll)
   const scope = await analyzeHandoutQuizScope({
     title: input.title,
     material: materialForComputerQuiz(input.material),
     subject: '计算机基础',
     provider: input.provider,
+    usedPoints,
     onProgress: input.onProgress,
   })
   input.onProgress?.(aiRequestProgressText('计算机基础测验', input.provider))
-  const avoid = (input.avoidStems ?? []).filter(Boolean).slice(-24)
-  const avoidHint = avoid.length
-    ? `禁止与下列题干雷同（不要同考点同问法；改几个字不算新题）：\n- ${avoid.slice(-16).join('\n- ')}`
-    : '本轮每题必须覆盖不同考点/不同问法，禁止连续出几乎同一题。'
+  const usedPointBlock = handoutUsedPointBlock(usedPoints)
+  const roundPoints = [...usedPoints]
+  const avoidHint = avoidStems.length
+    ? `下面这些题干也不要改写后再出：\n- ${avoidStems.join('\n- ')}`
+    : '本轮每题必须覆盖不同考点，禁止连续出几乎同一题。'
   const allowedSources = extractComputerQuizSources(input.material)
   const allowedSourceIds = allowedSources.map((x) => x.id)
   const system = [
@@ -474,13 +501,14 @@ export async function requestComputerHandoutQuiz(input: {
     HANDOUT_QUIZ_ASK_STYLE,
     HANDOUT_QUIZ_SPEED_HINT,
     HANDOUT_QUIZ_CONSISTENCY_HINT,
-    '考点范围已经划好。只考「允许考查」里的点，禁止考「禁止考查」和讲义没写的常识。不要因为某个词在文中出现过就单独出题。',
-    '每题必须换一个允许范围内的考点，禁止高度雷同。',
+    '考点范围已经划好。只考「允许考查」里的点，禁止考「禁止考查」、已考考点和讲义没写的常识。不要因为某个词在文中出现过就单独出题。',
+    '已考考点必须整点跳过。换一种问法仍然算重复。每题换一个还没考过的知识点。',
     '解析必须与 correct 一致。英文缩写在题干和选项里只写缩写；全称放 explanation。',
     '数值范围写成 1-12 或 1～12。题干和选项里不要夹带解析。',
   ].join('\n')
   const user = [
     `讲义标题：${input.title}`,
+    usedPointBlock,
     scope.promptBlock,
     '讲义正文（只用来核对事实，不要另找考点）：',
     materialForComputerQuiz(input.material),
@@ -493,15 +521,15 @@ export async function requestComputerHandoutQuiz(input: {
     '【计算题 calc】correct 只写最终结果短串。【简答题 short】correct 写参考要点。',
     '干扰项只用讲义里相邻、易混的说法，不要拿讲义没讲的概念来凑选项。',
     '选择题 correct 必须是 options 里某一项的原文；判断题 correct 写「正确」或「错误」。',
-    '【选题】每题对应「允许考查」里的一个点，并覆盖不同专节。同一 term、同一问法在本轮只能出现一次。只改几个字仍算同一题。禁止整轮都压在开头，也禁止跑到划定范围外。',
+    '【选题】每题对应一个还没考过的知识点，并覆盖不同专节。已考考点一个都不要再碰。同一 term、同一问法在本轮只能出现一次。',
     '选择题 correct 写选项全文，不要写 A/B/C/D。解析不要重复正确答案原文。缩写中文提示只放 explanation。',
     avoidHint,
     '仅返回 JSON 数组。',
   ].filter(Boolean).join('\n')
   const collect = (parsed: unknown[]) => {
     const out: import('@/utils/computer/computerHandoutQuiz').ComputerQuizQuestion[] = []
-    const seen = new Set<string>(avoid.map(normalizeQuizAvoidText).filter(Boolean))
-    for (const raw of avoid) seen.add(raw)
+    const seen = new Set<string>(avoidStems.map(normalizeQuizAvoidText).filter(Boolean))
+    for (const raw of avoidStems) seen.add(raw)
     for (const item of parsed) {
       const q = parseComputerQuizAiItem(item, {
         itemId: input.itemId,
@@ -512,6 +540,7 @@ export async function requestComputerHandoutQuiz(input: {
       })
       if (!q || seen.has(q.fingerprint) || seen.has(normalizeQuizAvoidText(q.stem))) continue
       if (quizQuestionOffScope(q.term || '', q.stem, scope)) continue
+      if (quizQuestionRepeatsPoint(q.term || '', q.stem, roundPoints)) continue
       const termKey = `term:${q.kind}:${String(q.term || '').replace(/\s+/g, '')}`
       const askKey = `ask:${q.kind}:${String(q.stem || '').replace(/```[\s\S]*?```/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, '').slice(0, 36)}`
       const stemKey = `stem:${q.kind}:${String(q.stem || '').replace(/```[\s\S]*?```/g, '').replace(/\s+/g, '').slice(0, 48)}`
@@ -520,7 +549,10 @@ export async function requestComputerHandoutQuiz(input: {
       seen.add(q.fingerprint)
       const stemNorm = normalizeQuizAvoidText(q.stem)
       if (stemNorm) seen.add(stemNorm)
-      if (q.term) seen.add(termKey)
+      if (q.term) {
+        seen.add(termKey)
+        roundPoints.push(q.term)
+      }
       if (askKey) seen.add(askKey)
       if (stemKey) seen.add(stemKey)
       seen.add(quizNearKey(q.stem))
@@ -536,8 +568,8 @@ export async function requestComputerHandoutQuiz(input: {
       const need = totalHandoutQuizCounts(batch)
       const raw = await deepseekChatRaw(
         `${user.replace(handoutQuizCountLine(total, input.counts), handoutQuizCountLine(need, batch))}${
-          splitHint ? `\n${splitHint}` : ''
-        }`,
+          roundPoints.length ? `\n本轮这些考点已经占用，不要再出：${roundPoints.join('、')}` : ''
+        }${splitHint ? `\n${splitHint}` : ''}`,
         {
           system,
           temperature: have.length ? 0.62 : 0.52,
@@ -548,7 +580,7 @@ export async function requestComputerHandoutQuiz(input: {
       return collect(parseAiJsonArrayLenient(stripAiJsonFence(raw)))
     },
     absorb: (have, extra) => {
-      const seen = new Set<string>(avoid)
+      const seen = new Set<string>(avoidStems)
       for (const q of have) {
         seen.add(q.fingerprint)
         seen.add(normalizeQuizAvoidText(q.stem))
@@ -557,7 +589,12 @@ export async function requestComputerHandoutQuiz(input: {
       }
       const next = [...have]
       for (const q of extra) {
-        if (seen.has(q.fingerprint) || seen.has(normalizeQuizAvoidText(q.stem)) || computerQuizTooSimilar(q, seen)) {
+        if (
+          seen.has(q.fingerprint) ||
+          seen.has(normalizeQuizAvoidText(q.stem)) ||
+          computerQuizTooSimilar(q, seen) ||
+          quizQuestionRepeatsPoint(q.term || '', q.stem, roundPoints)
+        ) {
           continue
         }
         seen.add(q.fingerprint)
@@ -593,21 +630,22 @@ export async function requestFrontendHandoutQuiz(input: {
   const total = totalFrontendQuizCount(input.counts)
   if (total <= 0) throw new Error('请至少设置 1 道题')
   const material = materialForFrontendQuiz(input.material)
+  const avoidAll = (input.avoidStems ?? []).filter(Boolean)
+  const { points: usedPoints, stems: avoidStems } = splitHandoutQuizAvoid(avoidAll)
   const scope = await analyzeHandoutQuizScope({
     title: input.title,
     material,
     subject: '前端',
     provider: input.provider,
+    usedPoints,
     onProgress: input.onProgress,
   })
   input.onProgress?.(aiRequestProgressText('前端学习测验', input.provider))
-  const avoid = (input.avoidStems ?? []).filter(Boolean).slice(-24)
-  const avoidHint = avoid.length
-    ? [
-        '禁止与下列题干/代码骨架雷同；只改字符串或变量名不算新题。同一 term 不要重复出同一问法。',
-        ...avoid.slice(-16).map((s) => `- ${s}`),
-      ].join('\n')
-    : '本轮题干、问法、代码骨架必须互不相同；同一 term 最多一题。'
+  const usedPointBlock = handoutUsedPointBlock(usedPoints)
+  const roundPoints = [...usedPoints]
+  const avoidHint = avoidStems.length
+    ? ['下面这些题干和代码骨架不要改写后再出：', ...avoidStems.map((s) => `- ${s}`)].join('\n')
+    : '本轮每题必须换一个还没考过的知识点。'
   const allowedSources = extractFrontendQuizSources(input.material)
   const allowedSourceIds = allowedSources.map((x) => x.id)
   const codingHeavy = frontendHandoutLooksLikeProgramming(input.material)
@@ -617,13 +655,14 @@ export async function requestFrontendHandoutQuiz(input: {
     HANDOUT_QUIZ_ASK_STYLE,
     HANDOUT_QUIZ_SPEED_HINT,
     HANDOUT_QUIZ_CONSISTENCY_HINT,
-    '考点范围已经划好。只考「允许考查」里的点。讲义里顺带出现的闭包、原型、事件循环等，如果不在允许范围内，一律不要出。禁止用面试常识补题。',
-    '每题换一个允许范围内的考点，禁止把同一题换个说法再出一遍。',
+    '考点范围已经划好。只考「允许考查」里还没考过的点。已考考点必须整点跳过。讲义里顺带出现、又不在允许范围内的概念不要出。禁止用面试常识补题。',
+    '每题换一个还没考过的知识点。换说法、换变量名仍然算同一个考点。',
     '禁止 falsy/truthy，写成假值/真值或具体值。完整代码用 ```js 代码块；短关键字用行内反引号。',
     '问运行结果时 stem 里必须带完整代码。解析用中文，不要把整段解析放进代码块。',
   ].join('\n')
   const user = [
     `讲义标题：${input.title}`,
+    usedPointBlock,
     scope.promptBlock,
     '讲义正文（只用来核对事实，不要另找考点）：',
     material,
@@ -635,7 +674,7 @@ export async function requestFrontendHandoutQuiz(input: {
       : '',
     '选择题 correct 必须是 options 里某一项的原文；判断题 correct 写「正确」或「错误」。计算题 correct 只写结果短串。',
     '干扰项只用讲义里相邻、易混的说法，不要拿讲义没讲的概念来凑选项。',
-    '【选题】每题对应「允许考查」里的一个点，并覆盖不同专节。每个考点只出一题。禁止把同一题换词、换变量名后再出，也不要整轮都压在开头几段。',
+    '【选题】每题对应一个还没考过的知识点，并覆盖不同专节。已考考点一个都不要再碰。每个考点只出一题。',
     codingHeavy
       ? [
           '【编程题】大约三分之一到一半即可，先保证定义/易混题。',
@@ -662,12 +701,16 @@ export async function requestFrontendHandoutQuiz(input: {
       })
       if (!q) continue
       if (quizQuestionOffScope(q.term || '', q.stem, scope)) continue
+      if (quizQuestionRepeatsPoint(q.term || '', q.stem, roundPoints)) continue
       const key = frontendQuizDedupeKey(q)
       const termKey = `term:${q.kind}:${String(q.term || '').replace(/\s+/g, '')}`
       if (seen.has(key) || seen.has(q.fingerprint) || seen.has(termKey) || frontendQuizTooSimilar(q, seen)) continue
       seen.add(key)
       seen.add(q.fingerprint)
-      if (q.term) seen.add(termKey)
+      if (q.term) {
+        seen.add(termKey)
+        roundPoints.push(q.term)
+      }
       for (const t of frontendQuizAvoidTokens(q)) seen.add(t)
       seen.add(quizNearKey(q.stem))
       rawOut.push(q)
@@ -684,9 +727,13 @@ export async function requestFrontendHandoutQuiz(input: {
     ask: async (batch, splitHint, have) => {
       const need = totalHandoutQuizCounts(batch)
       const extraAvoid = have.flatMap((q) => frontendQuizAvoidTokens(q)).slice(-12)
-      const roundHint = extraAvoid.length
-        ? `${avoidHint}\n已出题请换问法补齐：\n- ${extraAvoid.join('\n- ')}`
-        : avoidHint
+      const roundHint = [
+        avoidHint,
+        roundPoints.length ? `本轮这些考点已经占用，不要再出：${roundPoints.join('、')}` : '',
+        extraAvoid.length ? `已出过的题干不要改写后再出：\n- ${extraAvoid.join('\n- ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
       const roundUser = `${user
         .replace(handoutQuizCountLine(total, input.counts), handoutQuizCountLine(need, batch))
         .replace(avoidHint, roundHint)}${splitHint ? `\n${splitHint}` : ''}`
@@ -696,11 +743,11 @@ export async function requestFrontendHandoutQuiz(input: {
         maxTokens: handoutQuizMaxTokens(need),
         provider: input.provider,
       })
-      const seenRound = new Set(avoid)
+      const seenRound = new Set(avoidStems)
       return collect(parseAiJsonArrayLenient(stripAiJsonFence(raw)), seenRound)
     },
     absorb: (have, extra) => {
-      const seen = new Set<string>(avoid)
+      const seen = new Set<string>(avoidStems)
       for (const q of have) {
         seen.add(frontendQuizDedupeKey(q))
         seen.add(q.fingerprint)
@@ -716,7 +763,8 @@ export async function requestFrontendHandoutQuiz(input: {
           seen.has(key) ||
           seen.has(q.fingerprint) ||
           (q.term && seen.has(termKey)) ||
-          frontendQuizTooSimilar(q, seen)
+          frontendQuizTooSimilar(q, seen) ||
+          quizQuestionRepeatsPoint(q.term || '', q.stem, roundPoints)
         ) {
           continue
         }

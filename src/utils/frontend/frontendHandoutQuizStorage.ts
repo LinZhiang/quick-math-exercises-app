@@ -135,8 +135,10 @@ export function listFrontendQuizAvoidStems(itemId: string): string[] {
 
 export function appendFrontendQuizAvoidStems(itemId: string, stems: string[]) {
   const all = readJson<Record<string, string[]>>(AVOID_KEY, {})
-  const next = [...(all[itemId] ?? []), ...stems.map((s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 160))]
-  all[itemId] = [...new Set(next.filter(Boolean))].slice(-80)
+  const merged = [...(all[itemId] ?? []), ...stems.map((s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 160))].filter(Boolean)
+  const points = merged.filter((s) => s.startsWith('考点:') || s.startsWith('考点：'))
+  const rest = merged.filter((s) => !s.startsWith('考点:') && !s.startsWith('考点：'))
+  all[itemId] = [...new Set(points)].slice(-60).concat([...new Set(rest)].slice(-40))
   writeJson(AVOID_KEY, all)
 }
 

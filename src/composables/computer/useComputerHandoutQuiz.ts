@@ -196,7 +196,7 @@ export function useComputerHandoutQuiz() {
       })
       appendComputerQuizAvoidStems(
         item.id,
-        generated.flatMap((q) => [q.stem, q.term].filter(Boolean)),
+        generated.flatMap((q) => [q.stem, q.term ? `考点:${q.term}` : ''].filter(Boolean)),
       )
       beginRunning(item, generated)
       const missing = totalComputerQuizCount(nextCounts) - generated.length

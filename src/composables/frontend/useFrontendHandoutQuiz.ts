@@ -197,7 +197,7 @@ export function useFrontendHandoutQuiz() {
       })
       appendFrontendQuizAvoidStems(
         item.id,
-        generated.flatMap((q) => [q.stem, q.term, ...frontendQuizAvoidTokens(q)].filter(Boolean)),
+        generated.flatMap((q) => [q.stem, q.term ? `考点:${q.term}` : '', ...frontendQuizAvoidTokens(q)].filter(Boolean)),
       )
       beginRunning(item, generated)
       const missing = totalFrontendQuizCount(nextCounts) - generated.length
