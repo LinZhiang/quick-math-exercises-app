@@ -19,7 +19,7 @@ import {
 } from '@/utils/computer/computerHandoutQuizStorage'
 import { createChineseWrongBookGate } from '@/utils/chinese/chineseWrongBookGate'
 import { getAiProvider, setAiProvider, type AiProvider } from '@/utils/app/aiProviderStore'
-import { stripHandoutImagesForAi, type ComputerHandoutItem } from '@/utils/computer/computerBasics'
+import { loadComputerBasicsItem, stripHandoutImagesForAi, type ComputerHandoutItem } from '@/utils/computer/computerBasics'
 import { formatLogDuration } from '@/utils/app/practiceSessionLog'
 import { logComputerQuizSession } from '@/utils/computer/computerStudyLog'
 
@@ -180,25 +180,37 @@ export function useComputerHandoutQuiz() {
     replaceWrongContentOnMiss = false
     quizItem = item
     phase.value = 'loading'
-    loadingMessage.value = '正在按知识点出题…'
+    loadingMessage.value = '正在阅读讲义…'
     try {
+      let source = item
+      if (!source.id.startsWith('range:') && stripHandoutImagesForAi(source.content || '').trim().length < 80) {
+        try {
+          source = await loadComputerBasicsItem(source.id, true)
+        } catch {
+          source = item
+        }
+      }
+      const material = stripHandoutImagesForAi(source.content || '').trim()
+      if (!material) throw new Error('讲义还是空的，请先打开文档')
+      quizItem = source
+      loadingMessage.value = '讲义已读完，正在出题…'
       const generated = await requestComputerHandoutQuiz({
-        title: item.title,
-        material: stripHandoutImagesForAi(item.content),
-        itemId: item.id,
-        learningPath: item.learningPath,
+        title: source.title,
+        material,
+        itemId: source.id,
+        learningPath: source.learningPath,
         counts: nextCounts,
-        avoidStems: listComputerQuizAvoidStems(item.id),
+        avoidStems: listComputerQuizAvoidStems(source.id),
         provider: getAiProvider(),
         onProgress: (msg) => {
           loadingMessage.value = msg
         },
       })
       appendComputerQuizAvoidStems(
-        item.id,
+        source.id,
         generated.flatMap((q) => [q.stem, q.term ? `考点:${q.term}` : ''].filter(Boolean)),
       )
-      beginRunning(item, generated)
+      beginRunning(source, generated)
       const missing = totalComputerQuizCount(nextCounts) - generated.length
       if (missing > 0) ElMessage.warning(`还缺 ${missing} 道题，已显示生成成功的 ${generated.length} 道`)
       else ElMessage.success(`已生成 ${generated.length} 道题`)

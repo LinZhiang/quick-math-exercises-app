@@ -15,8 +15,9 @@ import {
 } from '@/utils/computer/wenguAuthStore'
 import { WENGU_MEMBER_CUSTOM_API_HINT } from '@/utils/computer/wenguApiOrigin'
 import { aiChatCompletion, type AiMessage } from '@/services/ai'
-import { aiRequestProgressText, getAiProvider, type AiProvider } from '@/utils/app/aiProviderStore'
+import { getAiProvider, type AiProvider } from '@/utils/app/aiProviderStore'
 import { parseAiJsonArrayLenient, parseAiJsonObjectLenient, stripAiJsonFence } from '@/utils/app/aiJsonParse'
+import { parsePlainHandoutQuiz } from '@/utils/quiz/plainHandoutQuiz'
 
 /** 是否可使用 AI（已登录走服务端代理；成员须自备 API；开发环境可回退本机 Key） */
 export function isAiChatConfigured(): boolean {
@@ -135,7 +136,17 @@ function takeUpToCounts<T extends { kind: string }>(
 }
 
 function handoutQuizMaxTokens(need: number) {
-  return Math.min(8192, 900 + need * 340)
+  return Math.min(8192, 1200 + need * 480)
+}
+
+function handoutQuizDraftsFromReply(raw: string): unknown[] {
+  const json = parseAiJsonArrayLenient(stripAiJsonFence(raw))
+  const jsonLooksLikeQuiz = json.some(
+    (item) => item && typeof item === 'object' && ('stem' in item || 'question' in item || 'options' in item),
+  )
+  if (jsonLooksLikeQuiz) return json
+  const plain = parsePlainHandoutQuiz(raw)
+  return plain.length ? plain : json
 }
 
 function handoutQuizCountLine(total: number, counts: HandoutQuizKindCounts) {
@@ -209,7 +220,7 @@ async function collectHandoutQuizRounds<T extends { kind: string }>(input: {
         ? `正在并行出第 ${out.length + 1}–${input.total} 题…`
         : round
           ? `正在补出第 ${out.length + 1}–${input.total} 题…`
-          : `正在出第 1–${input.total} 题…`,
+          : '讲义已读完，正在出题…',
     )
     const splitHints =
       parts.length > 1
@@ -329,7 +340,6 @@ export async function requestComputerHandoutQuiz(input: {
   const avoidAll = (input.avoidStems ?? []).filter(Boolean)
   const { points: usedPoints, stems: avoidStems } = splitHandoutQuizAvoid(avoidAll)
   const direction = handoutQuizDirectionBlock(materialForComputerQuiz(input.material), usedPoints)
-  input.onProgress?.(aiRequestProgressText('计算机基础测验', input.provider))
   const roundPoints = [...usedPoints]
   const avoidHint = avoidStems.length
     ? `下面这些题干也不要改写后再出：\n- ${avoidStems.join('\n- ')}`
@@ -337,8 +347,8 @@ export async function requestComputerHandoutQuiz(input: {
   const allowedSources = extractComputerQuizSources(input.material)
   const allowedSourceIds = allowedSources.map((x) => x.id)
   const system = [
-    '你是计算机基础知识命题老师。用讲义里的知识点出普通考试题，用简体中文。',
-    '只输出合法 JSON 数组，不要 markdown 围栏，不要其它说明。',
+    '你是计算机基础知识命题老师。先把讲义读完，再按里面的知识点出普通考试题，用简体中文。',
+    '整篇回复结束后再交卷。可以输出 JSON 数组，也可以按普通试卷写：每题以「1. 」开头，选择题写 A. B. C. D.，接着单独一行【答案】和解析。',
     HANDOUT_QUIZ_ASK_STYLE,
     HANDOUT_QUIZ_SPEED_HINT,
     HANDOUT_QUIZ_CONSISTENCY_HINT,
@@ -363,7 +373,7 @@ export async function requestComputerHandoutQuiz(input: {
     '【选题】每题对应一个还没考过的知识点，并覆盖不同专节。已考考点一个都不要再碰。同一 term、同一问法在本轮只能出现一次。',
     '选择题 correct 写选项全文，不要写 A/B/C/D。解析不要重复正确答案原文。缩写中文提示只放 explanation。',
     avoidHint,
-    '仅返回 JSON 数组。',
+    '把全部题目一次写完。JSON 数组或普通试卷都可以。',
   ].filter(Boolean).join('\n')
   const collect = (parsed: unknown[]) => {
     const out: import('@/utils/computer/computerHandoutQuiz').ComputerQuizQuestion[] = []
@@ -415,7 +425,8 @@ export async function requestComputerHandoutQuiz(input: {
           provider: input.provider,
         },
       )
-      return collect(parseAiJsonArrayLenient(stripAiJsonFence(raw)))
+      input.onProgress?.('正在整理题目…')
+      return collect(handoutQuizDraftsFromReply(raw))
     },
     absorb: (have, extra) => {
       const seen = new Set<string>(avoidStems)
@@ -471,7 +482,6 @@ export async function requestFrontendHandoutQuiz(input: {
   const avoidAll = (input.avoidStems ?? []).filter(Boolean)
   const { points: usedPoints, stems: avoidStems } = splitHandoutQuizAvoid(avoidAll)
   const direction = handoutQuizDirectionBlock(material, usedPoints)
-  input.onProgress?.(aiRequestProgressText('前端学习测验', input.provider))
   const roundPoints = [...usedPoints]
   const avoidHint = avoidStems.length
     ? ['下面这些题干和代码骨架不要改写后再出：', ...avoidStems.map((s) => `- ${s}`)].join('\n')
@@ -480,8 +490,8 @@ export async function requestFrontendHandoutQuiz(input: {
   const allowedSourceIds = allowedSources.map((x) => x.id)
   const codingHeavy = frontendHandoutLooksLikeProgramming(input.material)
   const system = [
-    '你是前端命题老师。用讲义里的知识点出普通考试题，用简体中文。',
-    '只输出合法 JSON 数组，不要 markdown 围栏，不要其它说明。',
+    '你是前端命题老师。先把讲义读完，再按里面的知识点出普通考试题，用简体中文。',
+    '整篇回复结束后再交卷。可以输出 JSON 数组，也可以按普通试卷写：每题以「1. 」开头，选择题写 A. B. C. D.，接着单独一行【答案】和解析。',
     HANDOUT_QUIZ_ASK_STYLE,
     HANDOUT_QUIZ_SPEED_HINT,
     HANDOUT_QUIZ_CONSISTENCY_HINT,
@@ -512,7 +522,7 @@ export async function requestFrontendHandoutQuiz(input: {
       : '本讲义若几乎没有代码、主要是概念定义，则以概念题为主，不要硬凑程序题。',
     '选择题 correct 写选项全文，不要写 A/B/C/D。解析不要重复正确答案原文。',
     avoidHint,
-    '仅返回 JSON 数组。',
+    '把全部题目一次写完。JSON 数组或普通试卷都可以。',
   ].filter(Boolean).join('\n')
   const collect = (
     parsed: unknown[],
@@ -571,7 +581,8 @@ export async function requestFrontendHandoutQuiz(input: {
         provider: input.provider,
       })
       const seenRound = new Set(avoidStems)
-      return collect(parseAiJsonArrayLenient(stripAiJsonFence(raw)), seenRound)
+      input.onProgress?.('正在整理题目…')
+      return collect(handoutQuizDraftsFromReply(raw), seenRound)
     },
     absorb: (have, extra) => {
       const seen = new Set<string>(avoidStems)
