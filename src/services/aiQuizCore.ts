@@ -297,6 +297,8 @@ function quizQuestionOffScope(term: string, stem: string, scope: HandoutQuizScop
   return !mentionsIn
 }
 
+const HANDOUT_QUIZ_ASK_STYLE =
+  '做题的人看不到讲义。题干、选项、解析都要像普通考试题，直接考查知识点本身，把概念、对象和要问的事写全。例如「CPU 的主要功能是什么」「下列关于数据总线的说法，正确的是」。禁止出现：根据讲义、依据讲义、按照讲义、结合讲义、讲义内容、讲义中、讲义里、本讲义、材料中、上文、下文、文中、本文、根据上述、根据所学。不要写「根据讲义内容，下列说法正确的是」。解析直接说明这个知识点为什么对，不要写「讲义指出」「根据讲义可知」。'
 const HANDOUT_QUIZ_SPEED_HINT =
   '每题 explanation 写 2～3 句即可：只讲为什么、易混点；不要再复述正确答案全文（界面已经展示答案）。一次输出完整 JSON 数组。'
 const HANDOUT_QUIZ_CONSISTENCY_HINT =
@@ -467,8 +469,9 @@ export async function requestComputerHandoutQuiz(input: {
   const allowedSources = extractComputerQuizSources(input.material)
   const allowedSourceIds = allowedSources.map((x) => x.id)
   const system = [
-    '你是计算机基础知识命题老师。只根据给定讲义和已经划定的考点范围出题，用简体中文。',
+    '你是计算机基础知识命题老师。用讲义里的知识点出普通考试题，用简体中文。',
     '只输出合法 JSON 数组，不要 markdown 围栏，不要其它说明。',
+    HANDOUT_QUIZ_ASK_STYLE,
     HANDOUT_QUIZ_SPEED_HINT,
     HANDOUT_QUIZ_CONSISTENCY_HINT,
     '考点范围已经划好。只考「允许考查」里的点，禁止考「禁止考查」和讲义没写的常识。不要因为某个词在文中出现过就单独出题。',
@@ -609,8 +612,9 @@ export async function requestFrontendHandoutQuiz(input: {
   const allowedSourceIds = allowedSources.map((x) => x.id)
   const codingHeavy = frontendHandoutLooksLikeProgramming(input.material)
   const system = [
-    '你是前端讲义命题老师。只根据给定讲义和已经划定的考点范围出题，用简体中文。',
+    '你是前端命题老师。用讲义里的知识点出普通考试题，用简体中文。',
     '只输出合法 JSON 数组，不要 markdown 围栏，不要其它说明。',
+    HANDOUT_QUIZ_ASK_STYLE,
     HANDOUT_QUIZ_SPEED_HINT,
     HANDOUT_QUIZ_CONSISTENCY_HINT,
     '考点范围已经划好。只考「允许考查」里的点。讲义里顺带出现的闭包、原型、事件循环等，如果不在允许范围内，一律不要出。禁止用面试常识补题。',
@@ -740,6 +744,7 @@ export async function requestComputerQuizVariant(input: {
   const system = [
     '你是计算机基础知识命题老师，专门根据原题生成变式题。',
     '只输出合法 JSON 对象，不要 markdown 围栏，不要其它说明。',
+    HANDOUT_QUIZ_ASK_STYLE,
     '考查同一知识点，换提问角度或选项表述，不要几乎照抄原题。',
     '选择题 correct 必须是 options 里某一项的原文；判断题 correct 写「正确」或「错误」。',
     '计算题 correct 只写最终结果短串；简答题 correct 写参考要点。',
@@ -790,6 +795,7 @@ export async function requestFrontendQuizVariant(input: {
   const system = [
     '你是前端（JavaScript / ES6）命题老师，专门根据原题生成变式题。',
     '只输出合法 JSON 对象，不要 markdown 围栏，不要其它说明。',
+    HANDOUT_QUIZ_ASK_STYLE,
     '考查同一知识点，换提问角度或选项表述，不要几乎照抄原题，也不要写出与原题结论矛盾的新说法。',
     '若原题是代码题，变式必须改写代码（换数/换变量/换运算符），并自行算对结果。禁止只改字符串却仍问同一 exec 下标。',
     '代码必须完整可运行：用到的变量都要在片段里出现；问输出时 correct 必须是真实运行结果。',

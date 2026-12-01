@@ -3,6 +3,7 @@ import { highlightHandoutCodeHtml, isJsOnlySnippet, jsSourceLooksLikeProse, shou
 import { neutralizeMarkdownRangeMarks } from '@/utils/markdown/markdownNormalize'
 import { repairSameLineFenceOpeners, normalizeJsMarkdownFences, tidyJsFencesInMarkdown, repairAndPrettyQuizJs, quizJsLooksIncomplete } from '@/utils/markdown/tidyJsCode'
 import { judgeExplanationConflictsCorrect, explanationContradictsCorrect, judgeOverclaimMarkedTrue } from '@/utils/quiz/handoutQuizConsistency'
+import { handoutQuizWordingStillMeta, rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
 import { quizStemTooCloseToSeen } from '@/utils/quiz/handoutQuizDiversity'
 import { stripLeadingAnswerEcho } from '@/utils/quiz/stripAnswerEcho'
 import {
@@ -897,14 +898,16 @@ export function parseFrontendQuizAiItem(
     ...(Array.isArray(o.choices) ? o.choices.map((x) => polishFrontendQuizJargon(asText(x))) : []),
     ...(Array.isArray(o.distractors) ? o.distractors.map((x) => polishFrontendQuizJargon(asText(x))) : []),
   ])
-  const stem = tidyJsFencesInMarkdown(harvested.texts[0] ?? '', { prettyQuiz: true })
+  const stem = tidyJsFencesInMarkdown(rewriteHandoutQuizWording(harvested.texts[0] ?? ''), { prettyQuiz: true })
   const termIn = harvested.texts[1] ?? ''
-  const correctHintIn = harvested.texts[2] ?? ''
-  let explanation = polishFrontendQuizJargon(
-    mergeGlossIntoExplanation(asText(o.explanation ?? o.explain ?? o.parse), harvested.glosses),
+  const correctHintIn = rewriteHandoutQuizWording(harvested.texts[2] ?? '')
+  let explanation = rewriteHandoutQuizWording(
+    polishFrontendQuizJargon(
+      mergeGlossIntoExplanation(asText(o.explanation ?? o.explain ?? o.parse), harvested.glosses),
+    ),
   )
   const term = termIn || stem.slice(0, 24)
-  if (stem.length < 6) return null
+  if (stem.length < 6 || handoutQuizWordingStillMeta(stem)) return null
   const source = resolveQuizSourceMeta(o, meta)
   const learningPath = (source.learningPath ?? []).map((s) => String(s).trim()).filter(Boolean)
 
@@ -936,11 +939,15 @@ export function parseFrontendQuizAiItem(
   }
 
   const distractorsRaw = Array.isArray(o.distractors)
-    ? o.distractors.map((x) => stripFrontendQuizHintGloss(asText(x))).filter(Boolean)
+    ? o.distractors
+        .map((x) => rewriteHandoutQuizWording(stripFrontendQuizHintGloss(asText(x))))
+        .filter((x) => x && !handoutQuizWordingStillMeta(x))
     : []
   const optsRaw = o.options ?? o.choices
   let options = Array.isArray(optsRaw)
-    ? optsRaw.map((x) => stripFrontendQuizHintGloss(asText(x))).filter(Boolean)
+    ? optsRaw
+        .map((x) => rewriteHandoutQuizWording(stripFrontendQuizHintGloss(asText(x))))
+        .filter((x) => x && !handoutQuizWordingStillMeta(x))
     : []
   const correctHint = correctHintIn
 

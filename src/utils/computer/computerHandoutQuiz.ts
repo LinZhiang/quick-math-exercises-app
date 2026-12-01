@@ -1,4 +1,5 @@
 import { judgeExplanationConflictsCorrect, explanationContradictsCorrect, judgeOverclaimMarkedTrue } from '@/utils/quiz/handoutQuizConsistency'
+import { handoutQuizWordingStillMeta, rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
 import { quizStemTooCloseToSeen } from '@/utils/quiz/handoutQuizDiversity'
 import { stripLeadingAnswerEcho } from '@/utils/quiz/stripAnswerEcho'
 
@@ -385,12 +386,14 @@ export function parseComputerQuizAiItem(
     ...(Array.isArray(o.choices) ? o.choices.map(asText) : []),
     ...(Array.isArray(o.distractors) ? o.distractors.map(asText) : []),
   ])
-  const stem = harvested.texts[0] ?? ''
+  const stem = rewriteHandoutQuizWording(harvested.texts[0] ?? '')
   const termIn = harvested.texts[1] ?? ''
-  const correctHintIn = harvested.texts[2] ?? ''
-  let explanation = mergeGlossIntoExplanation(asText(o.explanation ?? o.explain ?? o.parse), harvested.glosses)
+  const correctHintIn = rewriteHandoutQuizWording(harvested.texts[2] ?? '')
+  let explanation = rewriteHandoutQuizWording(
+    mergeGlossIntoExplanation(asText(o.explanation ?? o.explain ?? o.parse), harvested.glosses),
+  )
   const term = termIn || stem.slice(0, 24)
-  if (stem.length < 6) return null
+  if (stem.length < 6 || handoutQuizWordingStillMeta(stem)) return null
   const source = resolveQuizSourceMeta(o, meta)
   const learningPath = (source.learningPath ?? []).map((s) => String(s).trim()).filter(Boolean)
 
@@ -421,11 +424,15 @@ export function parseComputerQuizAiItem(
   }
 
   const distractorsRaw = Array.isArray(o.distractors)
-    ? o.distractors.map((x) => stripComputerQuizHintGloss(asText(x))).filter(Boolean)
+    ? o.distractors
+        .map((x) => rewriteHandoutQuizWording(stripComputerQuizHintGloss(asText(x))))
+        .filter((x) => x && !handoutQuizWordingStillMeta(x))
     : []
   const optsRaw = o.options ?? o.choices
   let options = Array.isArray(optsRaw)
-    ? optsRaw.map((x) => stripComputerQuizHintGloss(asText(x))).filter(Boolean)
+    ? optsRaw
+        .map((x) => rewriteHandoutQuizWording(stripComputerQuizHintGloss(asText(x))))
+        .filter((x) => x && !handoutQuizWordingStillMeta(x))
     : []
   const correctHint = correctHintIn
 

@@ -180,7 +180,7 @@ export function useComputerHandoutQuiz() {
     replaceWrongContentOnMiss = false
     quizItem = item
     phase.value = 'loading'
-    loadingMessage.value = '正在根据讲义出题…'
+    loadingMessage.value = '正在按知识点出题…'
     try {
       const generated = await requestComputerHandoutQuiz({
         title: item.title,
