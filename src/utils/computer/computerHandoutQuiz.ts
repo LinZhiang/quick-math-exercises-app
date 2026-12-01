@@ -1,5 +1,5 @@
 import { judgeExplanationConflictsCorrect, explanationContradictsCorrect, judgeOverclaimMarkedTrue } from '@/utils/quiz/handoutQuizConsistency'
-import { handoutQuizWordingStillMeta, rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
+import { rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
 import { quizStemTooCloseToSeen } from '@/utils/quiz/handoutQuizDiversity'
 import { stripLeadingAnswerEcho } from '@/utils/quiz/stripAnswerEcho'
 
@@ -393,7 +393,7 @@ export function parseComputerQuizAiItem(
     mergeGlossIntoExplanation(asText(o.explanation ?? o.explain ?? o.parse), harvested.glosses),
   )
   const term = termIn || stem.slice(0, 24)
-  if (stem.length < 6 || handoutQuizWordingStillMeta(stem)) return null
+  if (stem.length < 6) return null
   const source = resolveQuizSourceMeta(o, meta)
   const learningPath = (source.learningPath ?? []).map((s) => String(s).trim()).filter(Boolean)
 
@@ -426,13 +426,13 @@ export function parseComputerQuizAiItem(
   const distractorsRaw = Array.isArray(o.distractors)
     ? o.distractors
         .map((x) => rewriteHandoutQuizWording(stripComputerQuizHintGloss(asText(x))))
-        .filter((x) => x && !handoutQuizWordingStillMeta(x))
+        .filter(Boolean)
     : []
   const optsRaw = o.options ?? o.choices
   let options = Array.isArray(optsRaw)
     ? optsRaw
         .map((x) => rewriteHandoutQuizWording(stripComputerQuizHintGloss(asText(x))))
-        .filter((x) => x && !handoutQuizWordingStillMeta(x))
+        .filter(Boolean)
     : []
   const correctHint = correctHintIn
 

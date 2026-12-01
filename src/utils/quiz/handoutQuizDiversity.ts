@@ -53,29 +53,23 @@ function normQuizPoint(s: string): string {
     .slice(0, 24)
 }
 
-/** 换说法、换题型仍算同一个考点。短名互相包含也算同一点。 */
+/** 只在考点名本身相同或几乎相同才算重复，避免题干里带过一个词就把整题丢掉。 */
 export function quizPointTooClose(a: string, b: string): boolean {
   const x = normQuizPoint(a)
   const y = normQuizPoint(b)
   if (x.length < 2 || y.length < 2) return false
   if (x === y) return true
-  const short = x.length < y.length ? x : y
-  const long = x.length < y.length ? y : x
-  const cjk = (short.match(/[\u4e00-\u9fff]/g) || []).length
-  if (cjk === 0 && short.length < 3) return false
-  if (cjk === 1) return false
-  return long.includes(short)
+  const short = x.length <= y.length ? x : y
+  const long = x.length <= y.length ? y : x
+  if (short.length < 4) return false
+  if (long.length - short.length > 4) return false
+  return long.startsWith(short) || long.endsWith(short)
 }
 
-export function quizQuestionRepeatsPoint(term: string, stem: string, used: string[]): boolean {
+export function quizQuestionRepeatsPoint(term: string, _stem: string, used: string[]): boolean {
   const termN = normQuizPoint(term)
-  const stemN = normQuizPoint(stem).slice(0, 40)
-  return used.some((point) => {
-    const n = normQuizPoint(point)
-    if (n.length < 2) return false
-    if (quizPointTooClose(termN, n)) return true
-    return n.length >= 4 && stemN.includes(n)
-  })
+  if (termN.length < 2) return false
+  return used.some((point) => quizPointTooClose(termN, point))
 }
 
 function looksLikeStoredPoint(s: string): boolean {

@@ -3,7 +3,7 @@ import { highlightHandoutCodeHtml, isJsOnlySnippet, jsSourceLooksLikeProse, shou
 import { neutralizeMarkdownRangeMarks } from '@/utils/markdown/markdownNormalize'
 import { repairSameLineFenceOpeners, normalizeJsMarkdownFences, tidyJsFencesInMarkdown, repairAndPrettyQuizJs, quizJsLooksIncomplete } from '@/utils/markdown/tidyJsCode'
 import { judgeExplanationConflictsCorrect, explanationContradictsCorrect, judgeOverclaimMarkedTrue } from '@/utils/quiz/handoutQuizConsistency'
-import { handoutQuizWordingStillMeta, rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
+import { rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
 import { quizStemTooCloseToSeen } from '@/utils/quiz/handoutQuizDiversity'
 import { stripLeadingAnswerEcho } from '@/utils/quiz/stripAnswerEcho'
 import {
@@ -907,7 +907,7 @@ export function parseFrontendQuizAiItem(
     ),
   )
   const term = termIn || stem.slice(0, 24)
-  if (stem.length < 6 || handoutQuizWordingStillMeta(stem)) return null
+  if (stem.length < 6) return null
   const source = resolveQuizSourceMeta(o, meta)
   const learningPath = (source.learningPath ?? []).map((s) => String(s).trim()).filter(Boolean)
 
@@ -941,13 +941,13 @@ export function parseFrontendQuizAiItem(
   const distractorsRaw = Array.isArray(o.distractors)
     ? o.distractors
         .map((x) => rewriteHandoutQuizWording(stripFrontendQuizHintGloss(asText(x))))
-        .filter((x) => x && !handoutQuizWordingStillMeta(x))
+        .filter(Boolean)
     : []
   const optsRaw = o.options ?? o.choices
   let options = Array.isArray(optsRaw)
     ? optsRaw
         .map((x) => rewriteHandoutQuizWording(stripFrontendQuizHintGloss(asText(x))))
-        .filter((x) => x && !handoutQuizWordingStillMeta(x))
+        .filter(Boolean)
     : []
   const correctHint = correctHintIn
 

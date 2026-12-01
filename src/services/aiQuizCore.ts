@@ -3,7 +3,7 @@
  * 页面请继续从 `@/services/deepseek` 引入；不要直接依赖本文件里的未导出细节。
  */
 import { normalizeQuizAvoidText } from '@/utils/quiz/handoutJsQuizRuntime'
-import { quizNearKey, quizPointTooClose, quizQuestionRepeatsPoint, splitHandoutQuizAvoid } from '@/utils/quiz/handoutQuizDiversity'
+import { quizNearKey, quizQuestionRepeatsPoint, splitHandoutQuizAvoid } from '@/utils/quiz/handoutQuizDiversity'
 import { filterHandoutQuizFactConflicts } from '@/utils/quiz/handoutQuizConsistency'
 import { CHINESE_MCQ_CORRECTNESS_RULES } from '@/utils/chinese/chineseMcqAiFields'
 import { hasStoredDeepSeekApiKey } from '@/utils/app/deepseekApiKeyStore'
@@ -43,7 +43,7 @@ type HandoutQuizKindCounts = { choice: number; judge: number; calc: number; shor
 
 /** 题量 ≥ 此值时拆成两路并行，墙钟时间接近一半；更少则一次出完。 */
 const HANDOUT_QUIZ_PARALLEL_AT = 8
-const HANDOUT_QUIZ_MAX_ROUNDS = 6
+const HANDOUT_QUIZ_MAX_ROUNDS = 2
 
 function totalHandoutQuizCounts(c: HandoutQuizKindCounts) {
   return c.choice + c.judge + c.calc + c.short
@@ -97,7 +97,7 @@ function subtractHandoutQuizCounts(
 function splitHandoutQuizWork(remaining: HandoutQuizKindCounts): HandoutQuizKindCounts[] {
   const total = totalHandoutQuizCounts(remaining)
   if (total <= 0) return []
-  const cap = 4
+  const cap = 16
   if (total <= cap) return [{ ...remaining }]
   const first = takeHandoutQuizBatch(remaining, Math.min(cap, Math.ceil(total / 2)))
   const rest = subtractHandoutQuizCounts(remaining, first)
@@ -157,167 +157,16 @@ function localHandoutOutline(material: string): string[] {
   return points.slice(0, 40)
 }
 
-function scopeLineOf(item: unknown): string {
-  if (typeof item === 'string') return item
-  if (item && typeof item === 'object') {
-    const row = item as Record<string, unknown>
-    const name = String(row.point ?? row.name ?? row.title ?? row.term ?? '').trim()
-    const detail = String(row.detail ?? row.note ?? row.why ?? row.summary ?? '').trim()
-    if (name && detail) return `${name}：${detail}`
-    return name || detail
-  }
-  return String(item ?? '')
-}
-
-function asScopeLines(value: unknown, limit: number): string[] {
-  if (!Array.isArray(value)) return []
-  const out: string[] = []
-  for (const item of value) {
-    const s = scopeLineOf(item).replace(/\s+/g, ' ').trim()
-    if (s.length < 2 || s.length > 80) continue
-    if (out.includes(s)) continue
-    out.push(s)
-    if (out.length >= limit) break
-  }
-  return out
-}
-
-type HandoutQuizScope = {
-  outline: string[]
-  inScope: string[]
-  outOfScope: string[]
-  promptBlock: string
-}
-
-function scopePromptBlock(scope: Pick<HandoutQuizScope, 'outline' | 'inScope' | 'outOfScope'>): string {
+/** 先在本地把专节列成出题方向，再一次出题。不再单独请求模型划范围，也不再按范围把题丢掉。 */
+function handoutQuizDirectionBlock(material: string, usedPoints: string[]): string {
+  const outline = localHandoutOutline(material)
   const lines = [
-    scope.outline.length ? `【讲义结构】\n${scope.outline.map((p, i) => `${i + 1}. ${p}`).join('\n')}` : '',
-    scope.inScope.length
-      ? `【允许考查】只准考下面这些讲义真正展开过的点，每点最多一题，答案必须能在正文里找到：\n${scope.inScope.map((p) => `- ${p}`).join('\n')}`
-      : '【允许考查】没能列出细考点。只考正文标题下展开讲过的定义和步骤，禁止另找考点。',
-    scope.outOfScope.length
-      ? `【禁止考查】下面这些只是带过、举例提到，或讲义没有讲清楚，不要出题：\n${scope.outOfScope.map((p) => `- ${p}`).join('\n')}`
-      : '',
-    '不得考查上述范围之外的内容，也不得用讲义外的常识、面试题库来补题。',
+    outline.length
+      ? `【出题方向】先按这些专节分工，每题换一个知识点，后半部分也要覆盖：\n${outline.map((point, index) => `${index + 1}. ${point}`).join('\n')}`
+      : '【出题方向】按正文顺序，把讲义里讲过的知识点分开考，每题一个点。',
+    usedPoints.length ? `上一轮已经考过这些点，本轮请换别的：${usedPoints.join('、')}。` : '',
   ]
   return lines.filter(Boolean).join('\n')
-}
-
-/** 先通读全文结构，划出能考和不能考的范围，再交给出题。 */
-async function analyzeHandoutQuizScope(input: {
-  title: string
-  material: string
-  subject: string
-  provider?: AiProvider
-  usedPoints?: string[]
-  onProgress?: (message: string) => void
-}): Promise<HandoutQuizScope> {
-  const local = localHandoutOutline(input.material)
-  input.onProgress?.('正在通读讲义结构，划定考点范围…')
-  let outline = local
-  let inScope = [...local]
-  let outOfScope: string[] = []
-  try {
-    const raw = await deepseekChatRaw(
-      [
-        `科目：${input.subject}`,
-        `讲义标题：${input.title}`,
-        '请先完整看完下面讲义的结构，再划考点。不要出题。',
-        '规则：',
-        '1. outline 按正文出现顺序列出专节标题；后半部分的章节不能漏。',
-        '2. inScope 只写讲义用定义、划分、步骤或例子展开讲过的考点。每条写「考点：讲义里的结论」，不要写空泛词。',
-        '3. outOfScope 写一笔带过、用来对比但没展开、或正文没有依据的概念。',
-        '4. 禁止用你自己知道的常识补考点。讲义没讲的，放进 outOfScope 或直接不写。',
-        '5. 若正文含多篇【讲义ID:…｜标题】，每条 inScope 开头写所属标题，不要把 A 篇的点安到 B 篇。',
-        input.usedPoints?.length
-          ? `6. 这些考点已经考过，不要写入 inScope，改列讲义里其他还没考的知识点：${input.usedPoints.join('、')}`
-          : '',
-        '只输出一个 JSON 对象：{"outline":[],"inScope":[],"outOfScope":[]}',
-        '',
-        '讲义正文：',
-        input.material,
-      ]
-        .filter(Boolean)
-        .join('\n'),
-      {
-        system: `你是${input.subject}讲义分析老师。先看完整篇结构，只划真正讲过的考点范围。只输出 JSON 对象。`,
-        temperature: 0.2,
-        maxTokens: 1800,
-        provider: input.provider,
-      },
-    )
-    const parsedRaw = parseAiJsonObjectLenient(stripAiJsonFence(raw))
-    const parsed = unwrapHandoutScope(parsedRaw)
-    const aiOutline = asScopeLines(parsed?.outline, 40)
-    const aiIn = asScopeLines(parsed?.inScope, 40)
-    outOfScope = asScopeLines(parsed?.outOfScope, 24)
-    if (aiOutline.length) outline = aiOutline
-    if (aiIn.length) inScope = [...aiIn]
-    for (const heading of local) {
-      const covered = inScope.some((p) => p.includes(heading) || heading.includes(p))
-      const banned = outOfScope.some((p) => p.includes(heading) || heading.includes(p))
-      if (!covered && !banned) inScope.push(heading)
-    }
-  } catch {
-    /* 结构分析失败时退回标题，仍然只按讲义标题出题 */
-  }
-  if (input.usedPoints?.length) {
-    const kept: string[] = []
-    for (const point of inScope) {
-      if (input.usedPoints.some((used) => quizPointTooClose(point, used))) outOfScope.push(point)
-      else kept.push(point)
-    }
-    inScope = kept
-  }
-  return { outline, inScope, outOfScope, promptBlock: scopePromptBlock({ outline, inScope, outOfScope }) }
-}
-
-function handoutUsedPointBlock(points: string[]): string {
-  if (!points.length) return ''
-  return [
-    '【已考考点】这些知识点已经考过。本轮禁止再出。换说法、换题型、换例子、换变量名，只要还是同一个知识点，都不要出：',
-    ...points.map((point) => `- ${point}`),
-    '必须改考讲义里其他还没考过的知识点。',
-  ].join('\n')
-}
-
-function unwrapHandoutScope(parsed: unknown): {
-  outline?: unknown
-  inScope?: unknown
-  outOfScope?: unknown
-} | null {
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-  const row = parsed as Record<string, unknown>
-  const hasScope = (value: Record<string, unknown>) =>
-    Array.isArray(value.outline) || Array.isArray(value.inScope) || Array.isArray(value.outOfScope)
-  if (hasScope(row)) return row
-  for (const value of Object.values(row)) {
-    if (value && typeof value === 'object' && !Array.isArray(value) && hasScope(value as Record<string, unknown>)) {
-      return value as Record<string, unknown>
-    }
-  }
-  return row
-}
-
-function quizQuestionOffScope(term: string, stem: string, scope: HandoutQuizScope): boolean {
-  if (!scope.outOfScope.length) return false
-  const norm = (s: string) => s.replace(/<[^>]+>/g, '').replace(/\s+/g, '')
-  const termN = norm(term)
-  const stemN = norm(stem).slice(0, 160)
-  const mentionsOut = scope.outOfScope.some((p) => {
-    const n = norm(p)
-    if (n.length < 2) return false
-    if (termN && (termN === n || termN.includes(n))) return true
-    if (termN.length >= 4 && n.includes(termN)) return true
-    return n.length >= 4 && stemN.includes(n)
-  })
-  if (!mentionsOut) return false
-  const blob = termN + stemN
-  const mentionsIn = scope.inScope.some((p) => {
-    const n = norm(p)
-    return n.length >= 2 && blob.includes(n)
-  })
-  return !mentionsIn
 }
 
 const HANDOUT_QUIZ_ASK_STYLE =
@@ -378,7 +227,7 @@ async function collectHandoutQuizRounds<T extends { kind: string }>(input: {
     )
     const before = out.length
     for (const extra of chunks) out = takeUpToCounts(input.absorb(out, extra), input.counts)
-    if (before === out.length && lastError && round > 0) break
+    if (before === out.length && (out.length > 0 || round >= 1)) break
   }
   out = takeUpToCounts(out, input.counts)
   if (!out.length) {
@@ -479,16 +328,8 @@ export async function requestComputerHandoutQuiz(input: {
   if (total <= 0) throw new Error('请至少设置 1 道题')
   const avoidAll = (input.avoidStems ?? []).filter(Boolean)
   const { points: usedPoints, stems: avoidStems } = splitHandoutQuizAvoid(avoidAll)
-  const scope = await analyzeHandoutQuizScope({
-    title: input.title,
-    material: materialForComputerQuiz(input.material),
-    subject: '计算机基础',
-    provider: input.provider,
-    usedPoints,
-    onProgress: input.onProgress,
-  })
+  const direction = handoutQuizDirectionBlock(materialForComputerQuiz(input.material), usedPoints)
   input.onProgress?.(aiRequestProgressText('计算机基础测验', input.provider))
-  const usedPointBlock = handoutUsedPointBlock(usedPoints)
   const roundPoints = [...usedPoints]
   const avoidHint = avoidStems.length
     ? `下面这些题干也不要改写后再出：\n- ${avoidStems.join('\n- ')}`
@@ -501,16 +342,14 @@ export async function requestComputerHandoutQuiz(input: {
     HANDOUT_QUIZ_ASK_STYLE,
     HANDOUT_QUIZ_SPEED_HINT,
     HANDOUT_QUIZ_CONSISTENCY_HINT,
-    '考点范围已经划好。只考「允许考查」里的点，禁止考「禁止考查」、已考考点和讲义没写的常识。不要因为某个词在文中出现过就单独出题。',
-    '已考考点必须整点跳过。换一种问法仍然算重复。每题换一个还没考过的知识点。',
+    '按给出的专节方向出题，每题换一个知识点。内容以讲义为准。',
     '解析必须与 correct 一致。英文缩写在题干和选项里只写缩写；全称放 explanation。',
     '数值范围写成 1-12 或 1～12。题干和选项里不要夹带解析。',
   ].join('\n')
   const user = [
     `讲义标题：${input.title}`,
-    usedPointBlock,
-    scope.promptBlock,
-    '讲义正文（只用来核对事实，不要另找考点）：',
+    direction,
+    '讲义正文：',
     materialForComputerQuiz(input.material),
     '',
     handoutQuizCountLine(total, input.counts),
@@ -539,7 +378,6 @@ export async function requestComputerHandoutQuiz(input: {
         allowedSourceIds,
       })
       if (!q || seen.has(q.fingerprint) || seen.has(normalizeQuizAvoidText(q.stem))) continue
-      if (quizQuestionOffScope(q.term || '', q.stem, scope)) continue
       if (quizQuestionRepeatsPoint(q.term || '', q.stem, roundPoints)) continue
       const termKey = `term:${q.kind}:${String(q.term || '').replace(/\s+/g, '')}`
       const askKey = `ask:${q.kind}:${String(q.stem || '').replace(/```[\s\S]*?```/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, '').slice(0, 36)}`
@@ -632,16 +470,8 @@ export async function requestFrontendHandoutQuiz(input: {
   const material = materialForFrontendQuiz(input.material)
   const avoidAll = (input.avoidStems ?? []).filter(Boolean)
   const { points: usedPoints, stems: avoidStems } = splitHandoutQuizAvoid(avoidAll)
-  const scope = await analyzeHandoutQuizScope({
-    title: input.title,
-    material,
-    subject: '前端',
-    provider: input.provider,
-    usedPoints,
-    onProgress: input.onProgress,
-  })
+  const direction = handoutQuizDirectionBlock(material, usedPoints)
   input.onProgress?.(aiRequestProgressText('前端学习测验', input.provider))
-  const usedPointBlock = handoutUsedPointBlock(usedPoints)
   const roundPoints = [...usedPoints]
   const avoidHint = avoidStems.length
     ? ['下面这些题干和代码骨架不要改写后再出：', ...avoidStems.map((s) => `- ${s}`)].join('\n')
@@ -655,16 +485,14 @@ export async function requestFrontendHandoutQuiz(input: {
     HANDOUT_QUIZ_ASK_STYLE,
     HANDOUT_QUIZ_SPEED_HINT,
     HANDOUT_QUIZ_CONSISTENCY_HINT,
-    '考点范围已经划好。只考「允许考查」里还没考过的点。已考考点必须整点跳过。讲义里顺带出现、又不在允许范围内的概念不要出。禁止用面试常识补题。',
-    '每题换一个还没考过的知识点。换说法、换变量名仍然算同一个考点。',
+    '按给出的专节方向出题，每题换一个知识点。内容以讲义为准。',
     '禁止 falsy/truthy，写成假值/真值或具体值。完整代码用 ```js 代码块；短关键字用行内反引号。',
     '问运行结果时 stem 里必须带完整代码。解析用中文，不要把整段解析放进代码块。',
   ].join('\n')
   const user = [
     `讲义标题：${input.title}`,
-    usedPointBlock,
-    scope.promptBlock,
-    '讲义正文（只用来核对事实，不要另找考点）：',
+    direction,
+    '讲义正文：',
     material,
     '',
     handoutQuizCountLine(total, input.counts),
@@ -700,7 +528,6 @@ export async function requestFrontendHandoutQuiz(input: {
         allowedSourceIds,
       })
       if (!q) continue
-      if (quizQuestionOffScope(q.term || '', q.stem, scope)) continue
       if (quizQuestionRepeatsPoint(q.term || '', q.stem, roundPoints)) continue
       const key = frontendQuizDedupeKey(q)
       const termKey = `term:${q.kind}:${String(q.term || '').replace(/\s+/g, '')}`
