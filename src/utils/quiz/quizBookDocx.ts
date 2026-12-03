@@ -94,12 +94,6 @@ async function pushQuestion(children: FileChild[], index: number, record: QuizBo
       fallback: ' ',
     })
   }
-  children.push(
-    new Paragraph({
-      spacing: { before: 80, after: 0, line: 40, lineRule: 'exact' },
-      children: [textRun('', { size: 2 })],
-    }),
-  )
   await pushRich(children, record.explanation, {
     prefix: [labelRun('解析：', '9A3412')],
     indent: 120,

@@ -1062,17 +1062,14 @@ function toFileChild(
     ...rest,
     pageBreakBefore: pageBreak || extraBreak,
     contextualSpacing: true,
-    spacing: note ? { before: 40, after: 40, line: 360, lineRule: 'auto' } : baseSpacing,
+    spacing: note ? { before: 40, after: 0, line: 276, lineRule: 'auto' } : baseSpacing,
     ...(note ? noteParagraphStyle() : {}),
   })
 }
 
-function noteParagraphStyle(): Pick<IParagraphOptions, 'shading' | 'border'> {
+function noteParagraphStyle(): Pick<IParagraphOptions, 'shading'> {
   return {
     shading: { type: ShadingType.CLEAR, fill: 'FBF6EE' },
-    border: {
-      left: { style: BorderStyle.SINGLE, size: 18, color: 'C47B4A', space: 8 },
-    },
   }
 }
 
@@ -1143,7 +1140,7 @@ export async function htmlToDocxBlocks(
         pageBreakBefore: pageBreakFirst,
         contextualSpacing: true,
         spacing: note
-          ? { before: 80, after: 40, line: 360, lineRule: 'auto' }
+          ? { before: 60, after: 0, line: 276, lineRule: 'auto' }
           : paragraphSpacing(first, handout, false, pageBreakFirst),
         ...(note ? noteParagraphStyle() : {}),
       }),
