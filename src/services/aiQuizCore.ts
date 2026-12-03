@@ -42,82 +42,8 @@ export type DeepSeekChatTurn = {
 
 type HandoutQuizKindCounts = { choice: number; judge: number; calc: number; short: number }
 
-/** 题量 ≥ 此值时拆成两路并行，墙钟时间接近一半；更少则一次出完。 */
-const HANDOUT_QUIZ_PARALLEL_AT = 8
-const HANDOUT_QUIZ_MAX_ROUNDS = 2
-
 function totalHandoutQuizCounts(c: HandoutQuizKindCounts) {
   return c.choice + c.judge + c.calc + c.short
-}
-
-function remainingHandoutQuizCounts(
-  counts: HandoutQuizKindCounts,
-  have: { kind: string }[],
-): HandoutQuizKindCounts {
-  const got = { choice: 0, judge: 0, calc: 0, short: 0 }
-  for (const q of have) {
-    if (q.kind === 'choice' || q.kind === 'judge' || q.kind === 'calc' || q.kind === 'short') {
-      got[q.kind] += 1
-    }
-  }
-  return {
-    choice: Math.max(0, counts.choice - got.choice),
-    judge: Math.max(0, counts.judge - got.judge),
-    calc: Math.max(0, counts.calc - got.calc),
-    short: Math.max(0, counts.short - got.short),
-  }
-}
-
-function takeHandoutQuizBatch(
-  remaining: HandoutQuizKindCounts,
-  maxBatch: number,
-): HandoutQuizKindCounts {
-  let left = maxBatch
-  const next = { choice: 0, judge: 0, calc: 0, short: 0 }
-  for (const k of ['choice', 'judge', 'calc', 'short'] as const) {
-    const n = Math.min(remaining[k], left)
-    next[k] = n
-    left -= n
-    if (left <= 0) break
-  }
-  return next
-}
-
-function subtractHandoutQuizCounts(
-  counts: HandoutQuizKindCounts,
-  used: HandoutQuizKindCounts,
-): HandoutQuizKindCounts {
-  return {
-    choice: Math.max(0, counts.choice - used.choice),
-    judge: Math.max(0, counts.judge - used.judge),
-    calc: Math.max(0, counts.calc - used.calc),
-    short: Math.max(0, counts.short - used.short),
-  }
-}
-
-function splitHandoutQuizWork(remaining: HandoutQuizKindCounts): HandoutQuizKindCounts[] {
-  const total = totalHandoutQuizCounts(remaining)
-  if (total <= 0) return []
-  const cap = 16
-  if (total <= cap) return [{ ...remaining }]
-  const first = takeHandoutQuizBatch(remaining, Math.min(cap, Math.ceil(total / 2)))
-  const rest = subtractHandoutQuizCounts(remaining, first)
-  const second = takeHandoutQuizBatch(rest, cap)
-  return [first, second].filter((c) => totalHandoutQuizCounts(c) > 0)
-}
-
-/** 多要 1～2 道，过滤掉少量不合格后仍能凑满。 */
-function padHandoutQuizCounts(remain: HandoutQuizKindCounts): HandoutQuizKindCounts {
-  const n = totalHandoutQuizCounts(remain)
-  if (n <= 0) return remain
-  const extra = n >= 8 ? 2 : 1
-  const next = { ...remain }
-  let k: keyof HandoutQuizKindCounts = 'choice'
-  for (const key of ['choice', 'judge', 'calc', 'short'] as const) {
-    if (next[key] > next[k]) k = key
-  }
-  if (next[k] > 0) next[k] += extra
-  return next
 }
 
 function takeUpToCounts<T extends { kind: string }>(
@@ -164,11 +90,6 @@ function compactHandoutForQuiz(raw: string): string {
 
 function handoutQuizMaxTokens(need: number) {
   return Math.min(4096, 700 + need * 180)
-}
-
-function quizLinkFailed(error: unknown): boolean {
-  const msg = error instanceof Error ? error.message : String(error ?? '')
-  return /无法连接|请求超时|连接|ECONN|aborted|超时|502|504|网络|Failed to fetch/i.test(msg)
 }
 
 function handoutQuizDraftsFromReply(raw: string): unknown[] {
@@ -219,21 +140,7 @@ const HANDOUT_QUIZ_SPEED_HINT =
 const HANDOUT_QUIZ_CONSISTENCY_HINT =
   '标答和解析必须同一结论：解析写「正确答案是X」则 correct 必须是 X，禁止解析否定标答。判断题不要把「继承后直接拥有全部属性/方法」这类过绝对句子标成正确。代码块必须完整可运行：调用要写出括号和参数，禁止只写 history.pushState、location.href 这种残缺 API 名。题干说「执行下列代码」却没有完整语句的，这题作废重出。JS 按教程体例：一条语句一行，写完再换行；禁止把赋值拆成 href 一行、= 一行，也禁止把多条语句挤成一行。'
 
-async function askHandoutQuizBatch<T>(
-  ask: () => Promise<T[]>,
-): Promise<{ items: T[]; error: unknown }> {
-  try {
-    return { items: await ask(), error: null }
-  } catch (first) {
-    if (quizLinkFailed(first)) return { items: [], error: first }
-    try {
-      return { items: await ask(), error: null }
-    } catch (second) {
-      return { items: [], error: second ?? first }
-    }
-  }
-}
-
+/** 讲义已经在本地读完。这里只打一次模型，等整段试卷回来再整理。 */
 async function collectHandoutQuizRounds<T extends { kind: string }>(input: {
   total: number
   counts: HandoutQuizKindCounts
@@ -241,43 +148,10 @@ async function collectHandoutQuizRounds<T extends { kind: string }>(input: {
   ask: (batch: HandoutQuizKindCounts, splitHint: string, have: T[]) => Promise<T[]>
   absorb: (have: T[], extra: T[]) => T[]
 }): Promise<T[]> {
-  let out: T[] = []
-  let lastError: unknown = null
-  for (let round = 0; round < HANDOUT_QUIZ_MAX_ROUNDS; round += 1) {
-    const remain = remainingHandoutQuizCounts(input.counts, out)
-    const remainN = totalHandoutQuizCounts(remain)
-    if (remainN <= 0) break
-    const parts = splitHandoutQuizWork(padHandoutQuizCounts(remain))
-    input.onProgress?.(
-      parts.length > 1
-        ? `正在并行出第 ${out.length + 1}–${input.total} 题…`
-        : round
-          ? `正在补出第 ${out.length + 1}–${input.total} 题…`
-          : '讲义已读完，正在出题…',
-    )
-    const splitHints =
-      parts.length > 1
-        ? [
-            '本批优先覆盖讲义前半还没考过的定义与划分，禁止换词重复已出题。',
-            '本批优先覆盖讲义后半和易混对比，不要与前半、也不要与已出题扎堆。',
-          ]
-        : ['每题换一个专节或易混点，禁止同一问法只改几个字。']
-    const chunks: T[][] = []
-    for (let i = 0; i < parts.length; i += 1) {
-      const result = await askHandoutQuizBatch(() => input.ask(parts[i]!, splitHints[i] ?? '', out))
-      if (result.error) lastError = result.error
-      chunks.push(result.items)
-      if (result.error && quizLinkFailed(result.error)) break
-    }
-    const before = out.length
-    for (const extra of chunks) out = takeUpToCounts(input.absorb(out, extra), input.counts)
-    if (before === out.length && (out.length > 0 || round >= 1)) break
-  }
-  out = takeUpToCounts(out, input.counts)
-  if (!out.length) {
-    if (lastError instanceof Error && lastError.message) throw lastError
-    throw new Error('出题失败，请稍后重试')
-  }
+  input.onProgress?.(`讲义已读完，正在出 ${input.total} 道题…`)
+  const items = await input.ask(input.counts, '每题换一个专节或易混点，禁止同一问法只改几个字。', [])
+  const out = takeUpToCounts(input.absorb([], items), input.counts)
+  if (!out.length) throw new Error('这次没有整理出可用的题目，请再生成一次')
   return out
 }
 
@@ -312,6 +186,7 @@ export async function deepseekChatCompletion(
     provider?: AiProvider
     timeoutMs?: number
     disableThinking?: boolean
+    awaitFullReply?: boolean
   },
 ): Promise<string> {
   return aiChatCompletion(messages as AiMessage[], {
@@ -321,6 +196,7 @@ export async function deepseekChatCompletion(
     maxTokens: options?.maxTokens,
     timeoutMs: options?.timeoutMs,
     disableThinking: options?.disableThinking,
+    awaitFullReply: options?.awaitFullReply,
   })
 }
 
@@ -333,6 +209,7 @@ export async function deepseekChatRaw(
     provider?: AiProvider
     timeoutMs?: number
     disableThinking?: boolean
+    awaitFullReply?: boolean
   },
 ): Promise<string> {
   return deepseekChatCompletion(
@@ -469,6 +346,7 @@ export async function requestComputerHandoutQuiz(input: {
           provider: input.provider,
           timeoutMs: HANDOUT_QUIZ_TIMEOUT_MS,
           disableThinking: true,
+          awaitFullReply: true,
         },
       )
       input.onProgress?.('正在整理题目…')
@@ -627,6 +505,7 @@ export async function requestFrontendHandoutQuiz(input: {
         provider: input.provider,
         timeoutMs: HANDOUT_QUIZ_TIMEOUT_MS,
         disableThinking: true,
+        awaitFullReply: true,
       })
       const seenRound = new Set(avoidStems)
       input.onProgress?.('正在整理题目…')

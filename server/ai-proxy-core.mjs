@@ -46,6 +46,74 @@ const UPSTREAM_AGENT = new Agent({
   bodyTimeout: 900_000,
 })
 
+async function readUpstreamAssistantText(upstreamRes) {
+  const ct = String(upstreamRes.headers.get('content-type') || '')
+  if (!ct.includes('text/event-stream')) {
+    const data = await upstreamRes.json().catch(() => ({}))
+    const msg = data?.choices?.[0]?.message
+    const text = typeof msg?.content === 'string' ? msg.content.trim() : ''
+    if (text) return text
+    throw new Error(data?.error?.message || `上游没有返回题目（HTTP ${upstreamRes.status}）`)
+  }
+  const reader = upstreamRes.body?.getReader()
+  if (!reader) throw new Error('上游没有返回题目')
+  const decoder = new TextDecoder()
+  let buf = ''
+  let content = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    const lines = buf.split(/\r?\n/)
+    buf = lines.pop() ?? ''
+    for (const line of lines) {
+      const trimmed = line.trim()
+      if (!trimmed.startsWith('data:')) continue
+      const data = trimmed.slice(5).trim()
+      if (!data || data === '[DONE]') continue
+      try {
+        const json = JSON.parse(data)
+        const delta = json.choices?.[0]?.delta ?? json.choices?.[0]?.message
+        if (delta && typeof delta.content === 'string') content += delta.content
+      } catch {
+        /* 半包 JSON */
+      }
+    }
+  }
+  const text = content.trim()
+  if (!text) throw new Error('上游没有返回题目')
+  return text
+}
+
+async function sendBufferedReply(res, textPromise) {
+  res.socket?.setTimeout(0)
+  res.setTimeout(0)
+  res.status(200)
+  res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-store')
+  if (typeof res.flushHeaders === 'function') res.flushHeaders()
+  const beat = setInterval(() => {
+    try {
+      res.write(' ')
+    } catch {
+      /* 浏览器已经断开 */
+    }
+  }, 8000)
+  const stop = () => clearInterval(beat)
+  res.on('close', stop)
+  try {
+    const text = await textPromise
+    stop()
+    if (!res.writableEnded) res.end(JSON.stringify({ choices: [{ message: { content: text } }] }))
+  } catch (e) {
+    stop()
+    const message = e instanceof Error ? e.message : '上游没有返回题目'
+    if (!res.writableEnded) {
+      res.end(JSON.stringify({ choices: [{ message: { content: '' } }], error: { message } }))
+    }
+  }
+}
+
 function envBag() {
   return process.env
 }
@@ -154,6 +222,9 @@ export function createAiProxyApp() {
     }
 
     const rawBody = { ...(req.body ?? {}) }
+    const replyWhenDone = rawBody.stream === false
+    req.socket?.setTimeout(0)
+    res.setTimeout(0)
     const provider = normalizeAiProvider(
       rawBody.provider ?? req.headers['x-wengu-ai-provider'],
     )
@@ -223,6 +294,20 @@ export function createAiProxyApp() {
             provider,
           },
         })
+        return
+      }
+
+      if (replyWhenDone && upstreamStatus >= 200 && upstreamStatus < 300) {
+        appendAiRequestLog({
+          model: `${provider}:${upstream.model}`,
+          source,
+          status: upstreamStatus,
+          ok: true,
+          promptTokens: null,
+          completionTokens: null,
+          totalTokens: null,
+        })
+        await sendBufferedReply(res, readUpstreamAssistantText(upstreamRes))
         return
       }
 

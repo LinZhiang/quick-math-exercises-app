@@ -124,11 +124,12 @@ export async function readWenguJsonResponse<T>(res: Response): Promise<T> {
 
 export async function wenguApiFetch(
   path: string,
-  init?: RequestInit & { cacheBust?: boolean; timeoutMs?: number },
+  init?: RequestInit & { cacheBust?: boolean; timeoutMs?: number; solo?: boolean },
 ): Promise<Response> {
-  const { cacheBust, timeoutMs, ...rest } = (init ?? {}) as RequestInit & {
+  const { cacheBust, timeoutMs, solo, ...rest } = (init ?? {}) as RequestInit & {
     cacheBust?: boolean
     timeoutMs?: number
+    solo?: boolean
   }
   const urlPath = cacheBust ? `${path}${path.includes('?') ? '&' : '?'}_=${Date.now()}` : path
   const url = resolveWenguApiUrl(urlPath)
@@ -146,7 +147,9 @@ export async function wenguApiFetch(
       { once: true },
     )
   }
-  const signal = mergeAbortSignals([pageAbortSignal(), ambientAbortSignal(), rest.signal, timeout])
+  const signal = solo
+    ? mergeAbortSignals([rest.signal, timeout])
+    : mergeAbortSignals([pageAbortSignal(), ambientAbortSignal(), rest.signal, timeout])
   try {
     return await fetch(url, {
       ...rest,

@@ -34,6 +34,9 @@ export function timeoutAbortSignal(ms: number): AbortSignal {
 }
 
 export function pageAbortSignal(): AbortSignal {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible' && pageCtrl.signal.aborted) {
+    pageCtrl = new AbortController()
+  }
   return pageCtrl.signal
 }
 
@@ -87,7 +90,10 @@ export function appFetchSignal(extra?: AbortSignal | null, timeoutMs = 25000): A
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', abortPageRequests)
   window.addEventListener('beforeunload', abortPageRequests)
-  window.addEventListener('pageshow', (ev) => {
-    if (ev.persisted) revivePageRequests()
+  window.addEventListener('pageshow', () => {
+    revivePageRequests()
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') revivePageRequests()
   })
 }

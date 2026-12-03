@@ -36,8 +36,8 @@ if ('serviceWorker' in navigator) {
 
 createApp(App).use(router).use(ElementPlus).mount('#app')
 hideAppUpdatingMask()
-window.addEventListener('pageshow', (ev) => {
+window.addEventListener('pageshow', () => {
   hideAppUpdatingMask()
-  if (ev.persisted) revivePageRequests()
+  revivePageRequests()
 })
 window.addEventListener('pagehide', abortPageRequests)

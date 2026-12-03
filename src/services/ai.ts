@@ -61,6 +61,11 @@ export type AiChatCompletionOptions = {
   timeoutMs?: number
   /** 豆包出题关掉深度思考，避免想太久把这条连接拖断。 */
   disableThinking?: boolean
+  /**
+   * 等服务端把模型回复收齐再一次性返回。
+   * 出题用这个：不跟目录刷新、页面隐藏共用中断，也不在浏览器里挂一条容易被掐断的长流。
+   */
+  awaitFullReply?: boolean
   /** 透传上游；true 时请用 aiChatCompletionStream */
   stream?: boolean
   /** 可选覆盖模型（deepseek 有效；doubao 由服务端 DOUBAO_MODEL_ID 决定） */
@@ -216,6 +221,7 @@ async function parseErrorResponse(
 
 async function extractAssistantText(res: Response): Promise<string> {
   const data = (await res.json()) as {
+    error?: { message?: string }
     choices?: Array<{ message?: { content?: string | AiContentPart[]; reasoning_content?: string } }>
   }
   const msg = data.choices?.[0]?.message
@@ -230,7 +236,7 @@ async function extractAssistantText(res: Response): Promise<string> {
             .join('')
             .trim()
         : ''
-  if (!text) throw new Error('AI 未返回有效内容')
+  if (!text) throw new Error(data.error?.message || 'AI 未返回有效内容')
   return text
 }
 
@@ -318,7 +324,9 @@ export async function aiChatCompletion(
   if (sessionToken && !isWenguApiReadyForCurrentUser()) {
     throw new Error(WENGU_MEMBER_CUSTOM_API_HINT)
   }
-  const body = JSON.stringify(buildRequestBody(messages, provider, { ...options, stream: true }))
+  const body = JSON.stringify(
+    buildRequestBody(messages, provider, { ...options, stream: !options?.awaitFullReply }),
+  )
 
   if (sessionToken) {
     const res = await wenguApiFetch('/api/ai/chat/completions', {
@@ -332,6 +340,7 @@ export async function aiChatCompletion(
       body,
       signal: options?.signal,
       timeoutMs: options?.timeoutMs,
+      solo: Boolean(options?.awaitFullReply),
     })
     if (res.status === 401) {
       const errText = await res.text().catch(() => '')

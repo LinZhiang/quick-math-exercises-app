@@ -441,11 +441,51 @@ export async function handleDeleteUser(env, request, usernameRaw) {
   return json({ ok: true })
 }
 
+async function readUpstreamAssistantText(upstreamRes) {
+  const ct = String(upstreamRes.headers.get('content-type') || '')
+  if (!ct.includes('text/event-stream')) {
+    const data = await upstreamRes.json().catch(() => ({}))
+    const msg = data?.choices?.[0]?.message
+    const text = typeof msg?.content === 'string' ? msg.content.trim() : ''
+    if (text) return text
+    throw new Error(data?.error?.message || `上游没有返回题目（HTTP ${upstreamRes.status}）`)
+  }
+  const reader = upstreamRes.body?.getReader()
+  if (!reader) throw new Error('上游没有返回题目')
+  const decoder = new TextDecoder()
+  let buf = ''
+  let content = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    const lines = buf.split(/\r?\n/)
+    buf = lines.pop() ?? ''
+    for (const line of lines) {
+      const trimmed = line.trim()
+      if (!trimmed.startsWith('data:')) continue
+      const data = trimmed.slice(5).trim()
+      if (!data || data === '[DONE]') continue
+      try {
+        const json = JSON.parse(data)
+        const delta = json.choices?.[0]?.delta ?? json.choices?.[0]?.message
+        if (delta && typeof delta.content === 'string') content += delta.content
+      } catch {
+        /* 半包 JSON */
+      }
+    }
+  }
+  const text = content.trim()
+  if (!text) throw new Error('上游没有返回题目')
+  return text
+}
+
 export async function handleChatCompletions(env, request) {
   const gate = await requireAuth(env, request)
   if (gate.error) return gate.error
 
   const bodyIn = await request.json().catch(() => ({}))
+  const replyWhenDone = bodyIn.stream === false
   const provider = normalizeAiProvider(
     bodyIn.provider ?? request.headers.get('x-wengu-ai-provider'),
   )
@@ -500,6 +540,11 @@ export async function handleChatCompletions(env, request) {
         },
         status,
       )
+    }
+
+    if (replyWhenDone && status >= 200 && status < 300) {
+      const text = await readUpstreamAssistantText(upstreamRes)
+      return json({ choices: [{ message: { content: text } }] })
     }
 
     return new Response(upstreamRes.body, {
