@@ -796,7 +796,9 @@ function blocksFromNode(root: ParentNode, images: Map<string, PreparedImage>, ha
   const walk = (node: Node) => {
     if (isElement(node) && skip.has(node)) return
     if (node.nodeType === Node.TEXT_NODE) {
-      const run = styledRun(node.textContent ?? '', handoutBase(handout))
+      const raw = node.textContent ?? ''
+      if (!pending.length && !collapseText(raw).trim()) return
+      const run = styledRun(raw, handoutBase(handout))
       if (run) pending.push(run)
       return
     }
@@ -1067,9 +1069,12 @@ function toFileChild(
   })
 }
 
-function noteParagraphStyle(): Pick<IParagraphOptions, 'shading'> {
+function noteParagraphStyle(): Pick<IParagraphOptions, 'shading' | 'border'> {
   return {
     shading: { type: ShadingType.CLEAR, fill: 'FBF6EE' },
+    border: {
+      left: { style: BorderStyle.SINGLE, size: 18, color: 'DC2626', space: 4 },
+    },
   }
 }
 
