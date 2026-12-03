@@ -118,11 +118,28 @@ export function patchFrontendQuizExplanation(fingerprint: string, explanation: s
   if (favChanged) writeJson(FAVORITE_KEY, favs)
 }
 
+function fingerprintSet(fingerprints: Iterable<string>): Set<string> {
+  const drop = new Set<string>()
+  for (const fp of fingerprints) {
+    const id = String(fp || '').trim()
+    if (id) drop.add(id)
+  }
+  return drop
+}
+
+export function removeFrontendQuizWrongs(fingerprints: Iterable<string>): number {
+  const drop = fingerprintSet(fingerprints)
+  if (!drop.size) return 0
+  const before = listFrontendQuizWrongRecords()
+  const next = before.filter((row) => !drop.has(row.fingerprint))
+  const removed = before.length - next.length
+  if (!removed) return 0
+  writeJson(WRONG_KEY, next)
+  return removed
+}
+
 export function removeFrontendQuizWrong(fingerprint: string) {
-  writeJson(
-    WRONG_KEY,
-    listFrontendQuizWrongRecords().filter((r) => r.fingerprint !== fingerprint),
-  )
+  removeFrontendQuizWrongs([fingerprint])
 }
 
 export function isFrontendQuizFavorite(fingerprint: string): boolean {
@@ -147,11 +164,19 @@ function fingerprintOf(q: FrontendQuizQuestion) {
   return q.fingerprint
 }
 
+export function removeFrontendQuizFavorites(fingerprints: Iterable<string>): number {
+  const drop = fingerprintSet(fingerprints)
+  if (!drop.size) return 0
+  const before = listFrontendQuizFavoriteRecords()
+  const next = before.filter((row) => !drop.has(row.fingerprint))
+  const removed = before.length - next.length
+  if (!removed) return 0
+  writeJson(FAVORITE_KEY, next)
+  return removed
+}
+
 export function removeFrontendQuizFavorite(fingerprint: string) {
-  writeJson(
-    FAVORITE_KEY,
-    listFrontendQuizFavoriteRecords().filter((r) => r.fingerprint !== fingerprint),
-  )
+  removeFrontendQuizFavorites([fingerprint])
 }
 
 export function listFrontendQuizAvoidStems(itemId: string): string[] {

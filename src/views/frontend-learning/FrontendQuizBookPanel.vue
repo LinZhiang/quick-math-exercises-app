@@ -1,17 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowRight, Document, Folder, FolderOpened } from '@element-plus/icons-vue'
 import { exportQuizBookDocx } from '@/utils/quiz/quizBookDocx'
 import {
   frontendQuizBookTick,
   listFrontendQuizFavoriteRecords,
   listFrontendQuizWrongRecords,
+  removeFrontendQuizFavorites,
+  removeFrontendQuizWrongs,
+  type StoredFrontendQuizRecord,
 } from '@/utils/frontend/frontendHandoutQuizStorage'
+import { removeFrontendQuizNotes } from '@/utils/frontend/frontendHandoutQuizNotes'
 import {
   buildFrontendQuizBookTree,
   defaultExpandedQuizBookIds,
+  findFrontendQuizBookNode,
   flattenFrontendQuizBookRows,
   type FrontendQuizBookTreeNode,
 } from '@/utils/frontend/frontendQuizBookTree'
@@ -25,6 +30,7 @@ const catalog = ref<FrontendTreeNode[]>([])
 const loading = ref(true)
 const exporting = ref(false)
 const expanded = ref<Record<string, boolean>>({})
+const selectedIds = ref(new Set<string>())
 
 const wrongs = computed(() => {
   void frontendQuizBookTick.value
@@ -51,20 +57,116 @@ function openNode(id: string) {
   })
 }
 
-watch(bookTree, (nodes) => {
-  const ids = new Set<string>()
+function collectTreeIds(nodes: FrontendQuizBookTreeNode[]): string[] {
+  const ids: string[] = []
   const walk = (list: FrontendQuizBookTreeNode[]) => {
-    for (const n of list) {
-      ids.add(n.id)
-      walk(n.children)
+    for (const node of list) {
+      ids.push(node.id)
+      walk(node.children)
     }
   }
   walk(nodes)
+  return ids
+}
+
+function subtreeIds(node: FrontendQuizBookTreeNode): string[] {
+  const ids = [node.id]
+  for (const child of node.children) ids.push(...subtreeIds(child))
+  return ids
+}
+
+const parentOf = computed(() => {
+  const map = new Map<string, string>()
+  const walk = (list: FrontendQuizBookTreeNode[], parentId?: string) => {
+    for (const node of list) {
+      if (parentId) map.set(node.id, parentId)
+      walk(node.children, node.id)
+    }
+  }
+  walk(bookTree.value)
+  return map
+})
+
+function checkState(id: string): 'on' | 'off' | 'mixed' {
+  const node = findFrontendQuizBookNode(bookTree.value, id)
+  if (!node) return 'off'
+  const ids = subtreeIds(node)
+  let on = 0
+  for (const item of ids) if (selectedIds.value.has(item)) on += 1
+  if (on === 0) return 'off'
+  if (on === ids.length) return 'on'
+  return 'mixed'
+}
+
+function syncAncestors(picked: Set<string>, id: string) {
+  let parentId = parentOf.value.get(id)
+  while (parentId) {
+    const parent = findFrontendQuizBookNode(bookTree.value, parentId)
+    if (!parent) break
+    const desc = subtreeIds(parent).filter((item) => item !== parent.id)
+    if (desc.length && desc.every((item) => picked.has(item))) picked.add(parent.id)
+    parentId = parentOf.value.get(parentId)
+  }
+}
+
+function toggleSelect(id: string) {
+  const node = findFrontendQuizBookNode(bookTree.value, id)
+  if (!node) return
+  const next = new Set(selectedIds.value)
+  const ids = subtreeIds(node)
+  if (checkState(id) === 'on') {
+    for (const item of ids) next.delete(item)
+  } else {
+    for (const item of ids) next.add(item)
+  }
+  syncAncestors(next, id)
+  selectedIds.value = next
+}
+
+function selectAll() {
+  selectedIds.value = new Set(collectTreeIds(bookTree.value))
+}
+
+function clearSelected() {
+  selectedIds.value = new Set()
+}
+
+function bindCheck(el: unknown, id: string) {
+  if (el instanceof HTMLInputElement) el.indeterminate = checkState(id) === 'mixed'
+}
+
+const selectedRecords = computed(() => {
+  const seen = new Set<string>()
+  const out: StoredFrontendQuizRecord[] = []
+  const walk = (nodes: FrontendQuizBookTreeNode[]) => {
+    for (const node of nodes) {
+      if (selectedIds.value.has(node.id)) {
+        for (const row of node.ownRecords) {
+          if (seen.has(row.fingerprint)) continue
+          seen.add(row.fingerprint)
+          out.push(row)
+        }
+      }
+      walk(node.children)
+    }
+  }
+  walk(bookTree.value)
+  return out
+})
+
+watch(bookTree, (nodes) => {
+  const ids = new Set(collectTreeIds(nodes))
   const next = { ...expanded.value }
   for (const id of Object.keys(next)) {
     if (!ids.has(id)) delete next[id]
   }
   expanded.value = { ...defaultExpandedQuizBookIds(nodes), ...next }
+  const kept = new Set([...selectedIds.value].filter((id) => ids.has(id)))
+  if (kept.size !== selectedIds.value.size) selectedIds.value = kept
+})
+
+watch(tab, () => {
+  selectedIds.value = new Set()
 })
 
 async function loadCatalog() {
@@ -85,6 +187,34 @@ watch(wenguAuthTick, () => {
 onMounted(() => {
   void loadCatalog()
 })
+
+async function removeSelected() {
+  const rows = selectedRecords.value
+  if (!rows.length) {
+    ElMessage.warning('请先勾选要删除的分类')
+    return
+  }
+  const label = tab.value === 'wrong' ? '错题' : '收藏'
+  try {
+    await ElMessageBox.confirm(
+      `确定删除已勾选分类中的 ${rows.length} 道${label}？只移除题目整理里的记录，讲义不会删除。`,
+      `删除${label}`,
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  const fps = rows.map((row) => row.fingerprint)
+  if (tab.value === 'wrong') removeFrontendQuizWrongs(fps)
+  else removeFrontendQuizFavorites(fps)
+  const kept = new Set([
+    ...listFrontendQuizWrongRecords().map((row) => row.fingerprint),
+    ...listFrontendQuizFavoriteRecords().map((row) => row.fingerprint),
+  ])
+  removeFrontendQuizNotes(fps.filter((fp) => !kept.has(fp)))
+  selectedIds.value = new Set()
+  ElMessage.success(`已删除 ${rows.length} 道${label}`)
+}
 
 async function downloadDocx() {
   if (!bookTree.value.length) {
@@ -130,14 +260,36 @@ async function downloadDocx() {
       暂无记录。在目录或讲义里点「AI测验」作答后会出现在这里。
     </p>
     <template v-else>
-      <p class="cb-book__meta">点进分类后查看题目，并可进行测验（默认原题）。</p>
+      <p class="cb-book__meta">点进分类后查看题目，并可进行测验（默认原题）。勾选分类可删除其中的{{ tab === 'wrong' ? '错题' : '收藏' }}。</p>
+      <div class="cb-book__select-bar">
+        <el-button size="small" plain :disabled="!treeRows.length" @click="selectAll">全选</el-button>
+        <el-button size="small" plain :disabled="!selectedIds.size" @click="clearSelected">取消勾选</el-button>
+        <el-button
+          size="small"
+          type="danger"
+          plain
+          :disabled="!selectedRecords.length"
+          @click="removeSelected"
+        >
+          删除{{ selectedRecords.length ? `（${selectedRecords.length}）` : '' }}
+        </el-button>
+        <span v-if="selectedRecords.length" class="cb-book__picked">已勾选 {{ selectedRecords.length }} 题</span>
+      </div>
       <ul v-if="treeRows.length" class="cb-book-tree" role="tree">
         <li v-for="row in treeRows" :key="row.id" class="cb-book-tree__row">
           <div
             class="cb-book-tree__main"
-            :class="{ 'is-root': row.depth === 0 }"
+            :class="{ 'is-root': row.depth === 0, 'is-picked': checkState(row.id) !== 'off' }"
             :style="{ '--tree-depth': row.depth }"
           >
+            <input
+              class="cb-book-tree__check"
+              type="checkbox"
+              :checked="checkState(row.id) === 'on'"
+              :aria-label="`选择${row.name}`"
+              :ref="(el) => bindCheck(el, row.id)"
+              @click.prevent="toggleSelect(row.id)"
+            >
             <button
               v-if="row.expandable"
               type="button"
@@ -206,6 +358,18 @@ async function downloadDocx() {
   margin: 0;
 }
 
+.cb-book__select-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cb-book__picked {
+  font-size: 12px;
+  color: var(--app-text-muted);
+}
+
 .cb-book-tree {
   margin: 0;
   padding: 4px 0;
@@ -225,6 +389,19 @@ async function downloadDocx() {
 
 .cb-book-tree__main.is-root {
   background: color-mix(in srgb, var(--app-primary-soft) 28%, #fff);
+}
+
+.cb-book-tree__main.is-picked {
+  background: color-mix(in srgb, var(--app-primary-soft) 62%, #fff);
+}
+
+.cb-book-tree__check {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 0 4px 0 0;
+  accent-color: var(--app-primary, #409eff);
+  cursor: pointer;
 }
 
 .cb-book-tree__caret {

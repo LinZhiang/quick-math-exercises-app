@@ -36,12 +36,25 @@ export function setFrontendQuizNote(fingerprint: string, note: string) {
   writeNotes(map)
 }
 
+/** 错题和收藏都已删除时再清备注。多题一次写入。 */
+export function removeFrontendQuizNotes(fingerprints: Iterable<string>) {
+  const drop = new Set<string>()
+  for (const fp of fingerprints) {
+    const id = String(fp ?? '').trim()
+    if (id) drop.add(id)
+  }
+  if (!drop.size) return
+  const map = readNotes()
+  let changed = false
+  for (const fp of drop) {
+    if (!(fp in map)) continue
+    delete map[fp]
+    changed = true
+  }
+  if (changed) writeNotes(map)
+}
+
 /** 错题和收藏都已删除时再清备注 */
 export function removeFrontendQuizNote(fingerprint: string) {
-  const fp = String(fingerprint ?? '').trim()
-  if (!fp) return
-  const map = readNotes()
-  if (!(fp in map)) return
-  delete map[fp]
-  writeNotes(map)
+  removeFrontendQuizNotes([fingerprint])
 }
