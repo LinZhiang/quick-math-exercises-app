@@ -139,6 +139,8 @@ const HANDOUT_QUIZ_SPEED_HINT =
   '每题解析要写得详细、好懂：先用一句白话说出结论，再说明正确项为什么对，并点出其余选项分别错在哪里；必要时加一个很小的例子。不要只写「因为定义如此」。整份试卷一次写完，按普通试卷排：1. 题干，然后 A. B. C. D. 各占一行，每行只写选项本身。接着单独一行【答案】，再单独一行「解析：」。解析不要写进 A/B/C/D，也不要接在最后一个选项后面。'
 const HANDOUT_QUIZ_CONSISTENCY_HINT =
   '标答和解析必须同一结论：解析写「正确答案是X」则 correct 必须是 X，禁止解析否定标答。判断题不要把「继承后直接拥有全部属性/方法」这类过绝对句子标成正确。代码块必须完整可运行：调用要写出括号和参数，禁止只写 history.pushState、location.href 这种残缺 API 名。题干说「执行下列代码」却没有完整语句的，这题作废重出。JS 按教程体例：一条语句一行，写完再换行；禁止把赋值拆成 href 一行、= 一行，也禁止把多条语句挤成一行。'
+const HANDOUT_QUIZ_DISTRACTOR_HINT =
+  '【干扰项要更难排除】三个错项都要像正确答案，只有抠住易混点才能排掉，不能送分。每题至少用两种错法：①讲义里相邻概念对调（如 let/const、==/===、call/apply）；②只改一个关键条件，其余和正确项一样；③前半句对、后半句偷换对象或范围；④代码题用少算一步、类型转换走错、下标取错、把报错当成正常输出。错项仍扣住讲义里的易混点，不要拿讲义完全没出现的无关概念凑数。禁止无关废话，禁止用「全部/绝对/一定不」堆一眼假的项，禁止正确项独最长或独带例子。四项句式和字数接近。解析要点出每个错项具体错在哪一个条件。'
 
 /** 讲义已经在本地读完。这里只打一次模型，等整段试卷回来再整理。 */
 async function collectHandoutQuizRounds<T extends { kind: string }>(input: {
@@ -289,7 +291,7 @@ export async function requestComputerHandoutQuiz(input: {
       ? '范围测验时每题必须带 sourceId，等于该题所考那篇【讲义ID:xxx｜标题】里的 xxx。每题只考这一篇自己的允许考查点。'
       : '',
     '【计算题 calc】correct 只写最终结果短串。【简答题 short】correct 写参考要点。',
-    '干扰项只用讲义里相邻、易混的说法，不要拿讲义没讲的概念来凑选项。',
+    HANDOUT_QUIZ_DISTRACTOR_HINT,
     '选择题 correct 必须是 options 里某一项的原文；判断题 correct 写「正确」或「错误」。',
     '【选题】每题对应一个还没考过的知识点，并覆盖不同专节。已考考点一个都不要再碰。同一 term、同一问法在本轮只能出现一次。',
     '【答案】写 A/B/C/D，或直接写正确选项的原文。判断题写「正确」或「错误」。',
@@ -426,7 +428,7 @@ export async function requestFrontendHandoutQuiz(input: {
       ? '范围测验时每题必须带 sourceId，等于该题所考那篇【讲义ID:xxx｜标题】里的 xxx。每题只考这一篇自己的允许考查点。'
       : '',
     '选择题 correct 必须是 options 里某一项的原文；判断题 correct 写「正确」或「错误」。计算题 correct 只写结果短串。',
-    '干扰项只用讲义里相邻、易混的说法，不要拿讲义没讲的概念来凑选项。',
+    HANDOUT_QUIZ_DISTRACTOR_HINT,
     '【选题】每题对应一个还没考过的知识点，并覆盖不同专节。已考考点一个都不要再碰。每个考点只出一题。',
     codingHeavy
       ? [
@@ -535,6 +537,7 @@ export async function requestComputerQuizVariant(input: {
     '只输出合法 JSON 对象，不要 markdown 围栏，不要其它说明。',
     HANDOUT_QUIZ_ASK_STYLE,
     '考查同一知识点，换提问角度或选项表述，不要几乎照抄原题。',
+    HANDOUT_QUIZ_DISTRACTOR_HINT,
     '选择题 correct 必须是 options 里某一项的原文；判断题 correct 写「正确」或「错误」。',
     '计算题 correct 只写最终结果短串；简答题 correct 写参考要点。',
   ].join('\n')
@@ -593,6 +596,7 @@ export async function requestFrontendQuizVariant(input: {
     '禁止使用 falsy、truthy，改写为假值/真值或具体值。',
     '数值范围不要用 ~~1-12~~；对象字面量属性逗号后换行；计算题 correct 只写核心结果、不要加引号。',
     '选择题 correct 必须是 options 里某一项的原文；判断题 correct 写「正确」或「错误」。',
+    HANDOUT_QUIZ_DISTRACTOR_HINT,
     '有代码时用 Markdown ```js 代码块；代码必须写在 stem 里，禁止只写「阅读下面代码」不给片段。解析用中文，不要把整段解析放进代码块；短答案不要用代码块包整项。',
     '计算题 correct 只写最终结果短串；简答题 correct 写参考要点。',
   ].join('\n')
