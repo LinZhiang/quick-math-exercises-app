@@ -135,8 +135,40 @@ function takeUpToCounts<T extends { kind: string }>(
   return out
 }
 
+const HANDOUT_QUIZ_TIMEOUT_MS = 360_000
+
+/** 讲义出题只留正文。整段 HTML、样式和内嵌图会把请求撑爆，代理还没转到模型连接就断了。 */
+function compactHandoutForQuiz(raw: string): string {
+  return String(raw || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=\s]+/gi, '')
+    .replace(/!\[[^\]]*]\([^)]*\)/g, '')
+    .replace(/<img\b[^>]*>/gi, '')
+    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_all, level: string, inner: string) => {
+      const text = inner.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+      return text ? `\n${'#'.repeat(Number(level))} ${text}\n` : '\n'
+    })
+    .replace(/<\/(p|div|li|tr|section|pre|blockquote|h[1-6])>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 function handoutQuizMaxTokens(need: number) {
-  return Math.min(8192, 1200 + need * 480)
+  return Math.min(4096, 700 + need * 180)
+}
+
+function quizLinkFailed(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? '')
+  return /无法连接|请求超时|连接|ECONN|aborted|超时|502|504|网络|Failed to fetch/i.test(msg)
 }
 
 function handoutQuizDraftsFromReply(raw: string): unknown[] {
@@ -193,6 +225,7 @@ async function askHandoutQuizBatch<T>(
   try {
     return { items: await ask(), error: null }
   } catch (first) {
+    if (quizLinkFailed(first)) return { items: [], error: first }
     try {
       return { items: await ask(), error: null }
     } catch (second) {
@@ -229,13 +262,13 @@ async function collectHandoutQuizRounds<T extends { kind: string }>(input: {
             '本批优先覆盖讲义后半和易混对比，不要与前半、也不要与已出题扎堆。',
           ]
         : ['每题换一个专节或易混点，禁止同一问法只改几个字。']
-    const chunks = await Promise.all(
-      parts.map(async (p, i) => {
-        const result = await askHandoutQuizBatch(() => input.ask(p, splitHints[i] ?? '', out))
-        if (result.error) lastError = result.error
-        return result.items
-      }),
-    )
+    const chunks: T[][] = []
+    for (let i = 0; i < parts.length; i += 1) {
+      const result = await askHandoutQuizBatch(() => input.ask(parts[i]!, splitHints[i] ?? '', out))
+      if (result.error) lastError = result.error
+      chunks.push(result.items)
+      if (result.error && quizLinkFailed(result.error)) break
+    }
     const before = out.length
     for (const extra of chunks) out = takeUpToCounts(input.absorb(out, extra), input.counts)
     if (before === out.length && (out.length > 0 || round >= 1)) break
@@ -273,13 +306,21 @@ type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string }
 /** 内部转发至 aiChatCompletion；可单次覆盖 provider（如一般增长强制豆包） */
 export async function deepseekChatCompletion(
   messages: ChatMessage[],
-  options?: { temperature?: number; maxTokens?: number; provider?: AiProvider },
+  options?: {
+    temperature?: number
+    maxTokens?: number
+    provider?: AiProvider
+    timeoutMs?: number
+    disableThinking?: boolean
+  },
 ): Promise<string> {
   return aiChatCompletion(messages as AiMessage[], {
     provider: options?.provider ?? getAiProvider(),
     capability: 'text',
     temperature: options?.temperature,
     maxTokens: options?.maxTokens,
+    timeoutMs: options?.timeoutMs,
+    disableThinking: options?.disableThinking,
   })
 }
 
@@ -290,6 +331,8 @@ export async function deepseekChatRaw(
     temperature?: number
     maxTokens?: number
     provider?: AiProvider
+    timeoutMs?: number
+    disableThinking?: boolean
   },
 ): Promise<string> {
   return deepseekChatCompletion(
@@ -339,7 +382,8 @@ export async function requestComputerHandoutQuiz(input: {
   if (total <= 0) throw new Error('请至少设置 1 道题')
   const avoidAll = (input.avoidStems ?? []).filter(Boolean)
   const { points: usedPoints, stems: avoidStems } = splitHandoutQuizAvoid(avoidAll)
-  const direction = handoutQuizDirectionBlock(materialForComputerQuiz(input.material), usedPoints)
+  const handoutText = compactHandoutForQuiz(materialForComputerQuiz(input.material))
+  const direction = handoutQuizDirectionBlock(handoutText, usedPoints)
   const roundPoints = [...usedPoints]
   const avoidHint = avoidStems.length
     ? `下面这些题干也不要改写后再出：\n- ${avoidStems.join('\n- ')}`
@@ -360,7 +404,7 @@ export async function requestComputerHandoutQuiz(input: {
     `讲义标题：${input.title}`,
     direction,
     '讲义正文：',
-    materialForComputerQuiz(input.material),
+    handoutText,
     '',
     handoutQuizCountLine(total, input.counts),
     '字段：kind(choice|judge|calc|short), term(考点短名), stem, options(选择题必须 4 项), distractors(可选，3 个干扰项), correct, explanation。',
@@ -423,6 +467,8 @@ export async function requestComputerHandoutQuiz(input: {
           temperature: have.length ? 0.62 : 0.52,
           maxTokens: handoutQuizMaxTokens(need),
           provider: input.provider,
+          timeoutMs: HANDOUT_QUIZ_TIMEOUT_MS,
+          disableThinking: true,
         },
       )
       input.onProgress?.('正在整理题目…')
@@ -478,7 +524,7 @@ export async function requestFrontendHandoutQuiz(input: {
   } = await import('@/utils/frontend/frontendHandoutQuiz')
   const total = totalFrontendQuizCount(input.counts)
   if (total <= 0) throw new Error('请至少设置 1 道题')
-  const material = materialForFrontendQuiz(input.material)
+  const material = compactHandoutForQuiz(materialForFrontendQuiz(input.material))
   const avoidAll = (input.avoidStems ?? []).filter(Boolean)
   const { points: usedPoints, stems: avoidStems } = splitHandoutQuizAvoid(avoidAll)
   const direction = handoutQuizDirectionBlock(material, usedPoints)
@@ -579,6 +625,8 @@ export async function requestFrontendHandoutQuiz(input: {
         temperature: extraAvoid.length ? 0.62 : 0.52,
         maxTokens: handoutQuizMaxTokens(need),
         provider: input.provider,
+        timeoutMs: HANDOUT_QUIZ_TIMEOUT_MS,
+        disableThinking: true,
       })
       const seenRound = new Set(avoidStems)
       input.onProgress?.('正在整理题目…')

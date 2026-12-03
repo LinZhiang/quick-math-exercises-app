@@ -291,6 +291,13 @@ export function logStartup() {
   )
 }
 
+export function keepAiHttpAlive(server) {
+  server.requestTimeout = 900_000
+  server.headersTimeout = 910_000
+  server.keepAliveTimeout = 900_000
+  server.timeout = 0
+}
+
 export function onListenError(err) {
   if (err && err.code === 'EADDRINUSE') {
     // eslint-disable-next-line no-console

@@ -15,6 +15,21 @@ export default defineConfig(() => {
   /** Cloudflare Pages：去掉 10MB+ 满分音效，避免部署 internal error */
   const lightAssets = Boolean(process.env.CF_PAGES || process.env.CLOUDFLARE_PAGES || process.env.VITE_LIGHT_ASSETS)
 
+  const aiProxy = {
+    target: aiProxyTarget,
+    changeOrigin: true,
+    // 出题要等模型把整段回复流完。套接字空闲超时会把这条长连接掐断，页面上就是连接失败。
+    timeout: 900_000,
+    proxyTimeout: 900_000,
+    configure(proxy: { on: (event: string, handler: (...args: never[]) => void) => void }) {
+      proxy.on('proxyReq', ((proxyReq: { setTimeout: (ms: number) => void }) => {
+        proxyReq.setTimeout(0)
+      }) as never)
+      proxy.on('proxyRes', ((proxyRes: { socket?: { setTimeout: (ms: number) => void } }) => {
+        proxyRes.socket?.setTimeout(0)
+      }) as never)
+    },
+  }
   const serverCommon = {
     port: 5174,
     strictPort: true,
@@ -22,12 +37,12 @@ export default defineConfig(() => {
     allowedHosts: true,
     https,
     proxy: {
-      '/api': { target: aiProxyTarget, changeOrigin: true },
-      '/auth': { target: aiProxyTarget, changeOrigin: true },
-      '/admin': { target: aiProxyTarget, changeOrigin: true },
-      '/health': { target: aiProxyTarget, changeOrigin: true },
-      '/status': { target: aiProxyTarget, changeOrigin: true },
-      '/v1': { target: aiProxyTarget, changeOrigin: true },
+      '/api': aiProxy,
+      '/auth': aiProxy,
+      '/admin': aiProxy,
+      '/health': aiProxy,
+      '/status': aiProxy,
+      '/v1': aiProxy,
     },
   }
 

@@ -9,7 +9,7 @@ import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createAiProxyApp, onListenError, PORT, warnIfMissingEnv } from './ai-proxy-core.mjs'
+import { createAiProxyApp, keepAiHttpAlive, onListenError, PORT, warnIfMissingEnv } from './ai-proxy-core.mjs'
 import { noStoreCacheMiddleware } from './auth-core.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -81,6 +81,7 @@ const server = useHttps
 
 const scheme = useHttps ? 'https' : 'http'
 
+keepAiHttpAlive(server)
 server.listen(PORT, '0.0.0.0', () => {
   const ips = preferredLanIPs()
   // eslint-disable-next-line no-console

@@ -57,6 +57,10 @@ export type AiChatCompletionOptions = {
   capability?: AiCapability
   temperature?: number
   maxTokens?: number
+  /** 覆盖本次等待时间。讲义出题回复较长，需要比普通对话更久。 */
+  timeoutMs?: number
+  /** 豆包出题关掉深度思考，避免想太久把这条连接拖断。 */
+  disableThinking?: boolean
   /** 透传上游；true 时请用 aiChatCompletionStream */
   stream?: boolean
   /** 可选覆盖模型（deepseek 有效；doubao 由服务端 DOUBAO_MODEL_ID 决定） */
@@ -126,6 +130,7 @@ function buildRequestBody(
     temperature: options?.temperature ?? 0.35,
     max_tokens: options?.maxTokens ?? 8192,
     stream: Boolean(options?.stream),
+    ...(options?.disableThinking && provider === 'doubao' ? { thinking: { type: 'disabled' as const } } : {}),
   }
 }
 
@@ -245,33 +250,39 @@ async function extractAssistantTextFromSse(res: Response): Promise<string> {
   let buf = ''
   let content = ''
   let reasoning = ''
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buf += decoder.decode(value, { stream: true })
-    const lines = buf.split(/\r?\n/)
-    buf = lines.pop() ?? ''
-    for (const line of lines) {
-      const trimmed = line.trim()
-      if (!trimmed.startsWith('data:')) continue
-      const data = trimmed.slice(5).trim()
-      if (!data || data === '[DONE]') continue
-      try {
-        const json = JSON.parse(data) as {
-          choices?: Array<{
-            delta?: { content?: string | AiContentPart[]; reasoning_content?: string }
-            message?: { content?: string | AiContentPart[]; reasoning_content?: string }
-          }>
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      const lines = buf.split(/\r?\n/)
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed.startsWith('data:')) continue
+        const data = trimmed.slice(5).trim()
+        if (!data || data === '[DONE]') continue
+        try {
+          const json = JSON.parse(data) as {
+            choices?: Array<{
+              delta?: { content?: string | AiContentPart[]; reasoning_content?: string }
+              message?: { content?: string | AiContentPart[]; reasoning_content?: string }
+            }>
+          }
+          const choice = json.choices?.[0]
+          const delta = choice?.delta ?? choice?.message
+          if (!delta) continue
+          content += deltaText(delta.content)
+          if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content
+        } catch {
+          /* 半包 JSON 忽略 */
         }
-        const choice = json.choices?.[0]
-        const delta = choice?.delta ?? choice?.message
-        if (!delta) continue
-        content += deltaText(delta.content)
-        if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content
-      } catch {
-        /* 半包 JSON 忽略 */
       }
     }
+  } catch (e) {
+    const partial = content.trim() || reasoning.trim()
+    if (partial.length > 80) return partial
+    throw e
   }
   const text = content.trim() || reasoning.trim()
   if (!text) throw new Error('AI 未返回有效内容')
@@ -320,6 +331,7 @@ export async function aiChatCompletion(
       },
       body,
       signal: options?.signal,
+      timeoutMs: options?.timeoutMs,
     })
     if (res.status === 401) {
       const errText = await res.text().catch(() => '')
