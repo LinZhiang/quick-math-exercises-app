@@ -1,4 +1,3 @@
-import { judgeExplanationConflictsCorrect, explanationContradictsCorrect, judgeOverclaimMarkedTrue } from '@/utils/quiz/handoutQuizConsistency'
 import { rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
 import { quizStemTooCloseToSeen } from '@/utils/quiz/handoutQuizDiversity'
 import { stripLeadingAnswerEcho } from '@/utils/quiz/stripAnswerEcho'
@@ -226,6 +225,15 @@ function parseKind(v: unknown): ComputerQuizKind | null {
   return null
 }
 
+function inferQuizKind(o: Record<string, unknown>): ComputerQuizKind | null {
+  const ans = asText(o.correct ?? o.answer ?? o.correctText).replace(/\s+/g, '')
+  const opts = Array.isArray(o.options) ? o.options : Array.isArray(o.choices) ? o.choices : []
+  if (/^(正确|错误|对|错|true|false)$/i.test(ans) && opts.length < 3) return 'judge'
+  if (opts.length >= 2) return 'choice'
+  if (ans) return 'short'
+  return null
+}
+
 function compactText(s: string): string {
   return s.replace(/\s+/g, '')
 }
@@ -295,14 +303,21 @@ function stemAnswerQuantityClash(stem: string, answer: string): boolean {
 }
 
 function optionIndexByText(options: string[], hint: string): number {
-  const h = compactText(hint)
-  if (!h || /^[A-Da-d]$/.test(h)) return -1
-  const exact = options.findIndex((x) => compactText(x) === h)
+  const raw = String(hint || '').trim()
+  const letter = raw.match(/^(?:答案是|答案为|答案|选项|选)?\s*[:：]?\s*([A-Da-d])(?:[\.、．\)]\s*\S.{0,200}|\s*选项)?$/)
+  if (letter) {
+    const index = letter[1]!.toUpperCase().charCodeAt(0) - 65
+    if (index >= 0 && index < options.length) return index
+  }
+  const stripped = raw.replace(/^[A-Da-d][\.、．\)]\s*/, '')
+  const h = compactText(stripped)
+  if (!h) return -1
+  const exact = options.findIndex((x) => compactText(x.replace(/^[A-Da-d][\.、．\)]\s*/, '')) === h)
   if (exact >= 0) return exact
-  if (h.length < 4) return -1
+  if (h.length < 2) return -1
   const contains = options.findIndex((x) => {
-    const o = compactText(x)
-    return o && (o.includes(h) || h.includes(o))
+    const o = compactText(x.replace(/^[A-Da-d][\.、．\)]\s*/, ''))
+    return o.length >= 2 && (o.includes(h) || h.includes(o))
   })
   return contains
 }
@@ -329,11 +344,8 @@ function reconcileByExplanation(options: string[], claimed: number, explanation:
   }
   const bestScore = scores[best] ?? 0
   const uniqueBest = bestScore > 0 && scores.filter((s) => s === bestScore).length === 1
-  if (claimedScore < 0 && uniqueBest) return best
-  if (uniqueBest && best !== claimed && (claimedScore <= 0 || bestScore >= claimedScore + 3)) {
-    return best
-  }
-  if (claimedScore < 0) return -1
+  if (claimed >= 0 && claimed < options.length) return claimed
+  if (uniqueBest) return best
   return claimed
 }
 
@@ -376,7 +388,9 @@ export function parseComputerQuizAiItem(
 ): ComputerQuizQuestion | null {
   if (!raw || typeof raw !== 'object') return null
   const o = raw as Record<string, unknown>
-  const kind = parseKind(o.kind ?? o.type ?? o.questionType)
+  const kind =
+    parseKind(o.kind ?? o.type ?? o.questionType) ??
+    inferQuizKind(o)
   if (!kind) return null
   const harvested = collectAndStripGlosses([
     asText(o.stem ?? o.question ?? o.title),
@@ -448,7 +462,7 @@ export function parseComputerQuizAiItem(
       if (!uniq.some((u) => compactText(u) === compactText(x))) uniq.push(x)
     }
     options = uniq.slice(0, 4)
-    if (options.length < 4) return null
+    if (options.length < 2) return null
   }
 
   let correctIndex = optionIndexByText(options, correctHint)
@@ -462,10 +476,6 @@ export function parseComputerQuizAiItem(
 
   const correctText = options[correctIndex] ?? ''
   if (!correctText) return null
-  if (kind === 'judge' && judgeExplanationConflictsCorrect(correctText, explanation)) return null
-  if (kind === 'judge' && judgeOverclaimMarkedTrue(stem, correctText)) return null
-  if (explanationContradictsCorrect(correctText, explanation)) return null
-  if (kind === 'choice' && stemAnswerQuantityClash(stem, correctText)) return null
   if (kind === 'choice') {
     const rest = options.filter((_, i) => i !== correctIndex)
     options = shuffleInPlace([correctText, ...rest])

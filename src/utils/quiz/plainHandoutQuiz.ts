@@ -20,7 +20,7 @@ function sectionKind(line: string): 'choice' | 'judge' | null {
 }
 
 function isQuestionStart(line: string): boolean {
-  return /^\s*\d+\s*[\.、．]\s+\S/.test(line)
+  return /^\s*\d+\s*[\.、．]\s*\S/.test(line)
 }
 
 function splitQuestionBlocks(text: string): { kind: 'choice' | 'judge'; body: string }[] {
@@ -125,7 +125,7 @@ function parseBlock(body: string, section: 'choice' | 'judge'): PlainHandoutQuiz
   if ((section === 'judge' || judged) && options.length < 2 && judged) {
     return { kind: 'judge', term: term || stem.slice(0, 18), stem, options: [], correct: judged, explanation: explained.explanation }
   }
-  if (options.length < 4) return null
+  if (options.length < 2) return null
   const correct = choiceAnswer(answered.answer, options)
   if (!correct) return null
   return {

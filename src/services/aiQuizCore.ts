@@ -3,8 +3,7 @@
  * 页面请继续从 `@/services/deepseek` 引入；不要直接依赖本文件里的未导出细节。
  */
 import { normalizeQuizAvoidText } from '@/utils/quiz/handoutJsQuizRuntime'
-import { quizNearKey, quizQuestionRepeatsPoint, splitHandoutQuizAvoid } from '@/utils/quiz/handoutQuizDiversity'
-import { filterHandoutQuizFactConflicts } from '@/utils/quiz/handoutQuizConsistency'
+import { quizNearKey, splitHandoutQuizAvoid } from '@/utils/quiz/handoutQuizDiversity'
 import { CHINESE_MCQ_CORRECTNESS_RULES } from '@/utils/chinese/chineseMcqAiFields'
 import { hasStoredDeepSeekApiKey } from '@/utils/app/deepseekApiKeyStore'
 import {
@@ -89,17 +88,18 @@ function compactHandoutForQuiz(raw: string): string {
 }
 
 function handoutQuizMaxTokens(need: number) {
-  return Math.min(4096, 700 + need * 180)
+  return Math.min(8192, 1600 + need * 320)
 }
 
 function handoutQuizDraftsFromReply(raw: string): unknown[] {
+  const plain = parsePlainHandoutQuiz(raw)
   const json = parseAiJsonArrayLenient(stripAiJsonFence(raw))
   const jsonLooksLikeQuiz = json.some(
     (item) => item && typeof item === 'object' && ('stem' in item || 'question' in item || 'options' in item),
   )
+  if (plain.length) return plain
   if (jsonLooksLikeQuiz) return json
-  const plain = parsePlainHandoutQuiz(raw)
-  return plain.length ? plain : json
+  return json
 }
 
 function handoutQuizCountLine(total: number, counts: HandoutQuizKindCounts) {
@@ -136,7 +136,7 @@ function handoutQuizDirectionBlock(material: string, usedPoints: string[]): stri
 const HANDOUT_QUIZ_ASK_STYLE =
   '做题的人看不到讲义。题干、选项、解析都要像普通考试题，直接考查知识点本身，把概念、对象和要问的事写全。例如「CPU 的主要功能是什么」「下列关于数据总线的说法，正确的是」。禁止出现：根据讲义、依据讲义、按照讲义、结合讲义、讲义内容、讲义中、讲义里、本讲义、材料中、上文、下文、文中、本文、根据上述、根据所学。不要写「根据讲义内容，下列说法正确的是」。解析直接说明这个知识点为什么对，不要写「讲义指出」「根据讲义可知」。'
 const HANDOUT_QUIZ_SPEED_HINT =
-  '每题 explanation 写 2～3 句即可：只讲为什么、易混点；不要再复述正确答案全文（界面已经展示答案）。一次输出完整 JSON 数组。'
+  '每题解析写 2～3 句即可。整份试卷一次写完，按普通试卷排：1. 题干，A. B. C. D.，单独一行【答案】，再写解析。'
 const HANDOUT_QUIZ_CONSISTENCY_HINT =
   '标答和解析必须同一结论：解析写「正确答案是X」则 correct 必须是 X，禁止解析否定标答。判断题不要把「继承后直接拥有全部属性/方法」这类过绝对句子标成正确。代码块必须完整可运行：调用要写出括号和参数，禁止只写 history.pushState、location.href 这种残缺 API 名。题干说「执行下列代码」却没有完整语句的，这题作废重出。JS 按教程体例：一条语句一行，写完再换行；禁止把赋值拆成 href 一行、= 一行，也禁止把多条语句挤成一行。'
 
@@ -292,14 +292,13 @@ export async function requestComputerHandoutQuiz(input: {
     '干扰项只用讲义里相邻、易混的说法，不要拿讲义没讲的概念来凑选项。',
     '选择题 correct 必须是 options 里某一项的原文；判断题 correct 写「正确」或「错误」。',
     '【选题】每题对应一个还没考过的知识点，并覆盖不同专节。已考考点一个都不要再碰。同一 term、同一问法在本轮只能出现一次。',
-    '选择题 correct 写选项全文，不要写 A/B/C/D。解析不要重复正确答案原文。缩写中文提示只放 explanation。',
+    '【答案】写 A/B/C/D，或直接写正确选项的原文。判断题写「正确」或「错误」。',
     avoidHint,
     '把全部题目一次写完。JSON 数组或普通试卷都可以。',
   ].filter(Boolean).join('\n')
   const collect = (parsed: unknown[]) => {
     const out: import('@/utils/computer/computerHandoutQuiz').ComputerQuizQuestion[] = []
-    const seen = new Set<string>(avoidStems.map(normalizeQuizAvoidText).filter(Boolean))
-    for (const raw of avoidStems) seen.add(raw)
+    const seen = new Set<string>()
     for (const item of parsed) {
       const q = parseComputerQuizAiItem(item, {
         itemId: input.itemId,
@@ -309,7 +308,6 @@ export async function requestComputerHandoutQuiz(input: {
         allowedSourceIds,
       })
       if (!q || seen.has(q.fingerprint) || seen.has(normalizeQuizAvoidText(q.stem))) continue
-      if (quizQuestionRepeatsPoint(q.term || '', q.stem, roundPoints)) continue
       const termKey = `term:${q.kind}:${String(q.term || '').replace(/\s+/g, '')}`
       const askKey = `ask:${q.kind}:${String(q.stem || '').replace(/```[\s\S]*?```/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, '').slice(0, 36)}`
       const stemKey = `stem:${q.kind}:${String(q.stem || '').replace(/```[\s\S]*?```/g, '').replace(/\s+/g, '').slice(0, 48)}`
@@ -353,7 +351,7 @@ export async function requestComputerHandoutQuiz(input: {
       return collect(handoutQuizDraftsFromReply(raw))
     },
     absorb: (have, extra) => {
-      const seen = new Set<string>(avoidStems)
+      const seen = new Set<string>()
       for (const q of have) {
         seen.add(q.fingerprint)
         seen.add(normalizeQuizAvoidText(q.stem))
@@ -362,14 +360,7 @@ export async function requestComputerHandoutQuiz(input: {
       }
       const next = [...have]
       for (const q of extra) {
-        if (
-          seen.has(q.fingerprint) ||
-          seen.has(normalizeQuizAvoidText(q.stem)) ||
-          computerQuizTooSimilar(q, seen) ||
-          quizQuestionRepeatsPoint(q.term || '', q.stem, roundPoints)
-        ) {
-          continue
-        }
+        if (seen.has(q.fingerprint) || seen.has(normalizeQuizAvoidText(q.stem))) continue
         seen.add(q.fingerprint)
         seen.add(quizNearKey(q.stem))
         if (q.term) seen.add(`term:${q.kind}:${String(q.term || '').replace(/\s+/g, '')}`)
@@ -444,7 +435,7 @@ export async function requestFrontendHandoutQuiz(input: {
           'exec/match 失败返回 null；对 null 取 [0] 是 TypeError。new Error() 无参时 message 是空字符串。',
         ].join('\n')
       : '本讲义若几乎没有代码、主要是概念定义，则以概念题为主，不要硬凑程序题。',
-    '选择题 correct 写选项全文，不要写 A/B/C/D。解析不要重复正确答案原文。',
+    '【答案】写 A/B/C/D，或直接写正确选项的原文。判断题写「正确」或「错误」。',
     avoidHint,
     '把全部题目一次写完。JSON 数组或普通试卷都可以。',
   ].filter(Boolean).join('\n')
@@ -462,7 +453,6 @@ export async function requestFrontendHandoutQuiz(input: {
         allowedSourceIds,
       })
       if (!q) continue
-      if (quizQuestionRepeatsPoint(q.term || '', q.stem, roundPoints)) continue
       const key = frontendQuizDedupeKey(q)
       const termKey = `term:${q.kind}:${String(q.term || '').replace(/\s+/g, '')}`
       if (seen.has(key) || seen.has(q.fingerprint) || seen.has(termKey) || frontendQuizTooSimilar(q, seen)) continue
@@ -476,10 +466,7 @@ export async function requestFrontendHandoutQuiz(input: {
       seen.add(quizNearKey(q.stem))
       rawOut.push(q)
     }
-    return filterHandoutQuizFactConflicts(rawOut, (q) => ({
-      correctText: q.correctText,
-      explanation: q.explanation,
-    }))
+    return rawOut
   }
   return collectHandoutQuizRounds({
     total,
@@ -507,12 +494,12 @@ export async function requestFrontendHandoutQuiz(input: {
         disableThinking: true,
         awaitFullReply: true,
       })
-      const seenRound = new Set(avoidStems)
+      const seenRound = new Set<string>()
       input.onProgress?.('正在整理题目…')
       return collect(handoutQuizDraftsFromReply(raw), seenRound)
     },
     absorb: (have, extra) => {
-      const seen = new Set<string>(avoidStems)
+      const seen = new Set<string>()
       for (const q of have) {
         seen.add(frontendQuizDedupeKey(q))
         seen.add(q.fingerprint)
@@ -524,15 +511,7 @@ export async function requestFrontendHandoutQuiz(input: {
       for (const q of extra) {
         const key = frontendQuizDedupeKey(q)
         const termKey = `term:${q.kind}:${String(q.term || '').replace(/\s+/g, '')}`
-        if (
-          seen.has(key) ||
-          seen.has(q.fingerprint) ||
-          (q.term && seen.has(termKey)) ||
-          frontendQuizTooSimilar(q, seen) ||
-          quizQuestionRepeatsPoint(q.term || '', q.stem, roundPoints)
-        ) {
-          continue
-        }
+        if (seen.has(key) || seen.has(q.fingerprint)) continue
         seen.add(key)
         seen.add(q.fingerprint)
         if (q.term) seen.add(termKey)
@@ -540,10 +519,7 @@ export async function requestFrontendHandoutQuiz(input: {
         seen.add(quizNearKey(q.stem))
         next.push(q)
       }
-      return filterHandoutQuizFactConflicts(next, (q) => ({
-        correctText: q.correctText,
-        explanation: q.explanation,
-      }))
+      return next
     },
   })
 }
