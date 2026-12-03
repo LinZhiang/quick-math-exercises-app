@@ -59,31 +59,122 @@ function takeAnswer(body: string): { answer: string; rest: string } {
   return { answer, rest }
 }
 
-function takeExplanation(body: string): { explanation: string; rest: string } {
-  const m = body.match(/(?:【\s*解析\s*】|解析)\s*[:：]\s*([\s\S]*)$/)
-  if (!m || m.index == null) return { explanation: '', rest: body }
-  return { explanation: clean(m[1] || ''), rest: body.slice(0, m.index) }
+function explanationCut(body: string): { index: number; length: number } | null {
+  const patterns = [
+    /(?:^|\n)\s*【\s*解析\s*】\s*[:：]?\s*/,
+    /(?:^|\n)\s*解析\s*[:：]\s*/,
+    /(?:^|\n)\s*解析\s*(?=\n|$)/,
+  ]
+  let best: { index: number; length: number } | null = null
+  for (const re of patterns) {
+    const m = body.match(re)
+    if (!m || m.index == null) continue
+    if (!best || m.index < best.index) best = { index: m.index, length: m[0].length }
+  }
+  return best
 }
 
-function takeOptions(body: string): { options: string[]; stem: string } {
+function takeExplanation(body: string): { explanation: string; rest: string } {
+  const cut = explanationCut(body)
+  if (!cut) return { explanation: '', rest: body }
+  return {
+    explanation: clean(body.slice(cut.index + cut.length)),
+    rest: body.slice(0, cut.index),
+  }
+}
+
+function isExplanationLine(line: string): boolean {
+  return /^\s*(?:【\s*解析\s*】|解析(?:\s*[:：]|(?=\s*$)))/.test(line)
+}
+
+/** 选项里如果粘了「解析：……」，把后半段拆回解析。 */
+export function detachQuizExplanation(option: string): { option: string; explanation: string } {
+  const raw = String(option || '').trim()
+  if (!raw) return { option: '', explanation: '' }
+  const inline = raw.match(/【\s*解析\s*】\s*[:：]?\s*|解析\s*[:：]\s*/)
+  if (!inline || inline.index == null || inline.index <= 0) return { option: raw, explanation: '' }
+  const head = raw.slice(0, inline.index).trim()
+  const tail = raw.slice(inline.index + inline[0].length).trim()
+  if (!head || !tail) return { option: raw, explanation: '' }
+  return { option: head, explanation: tail }
+}
+
+export function peelExplanationFromOptions(
+  options: string[],
+  explanation: string,
+): { options: string[]; explanation: string } {
+  const kept: string[] = []
+  const extra: string[] = []
+  for (const item of options) {
+    const parts = detachQuizExplanation(item)
+    const text = parts.option.trim()
+    if (/^(?:【\s*解析\s*】|解析)\s*[:：]?/.test(text) && text.length > 12) {
+      extra.push(text.replace(/^(?:【\s*解析\s*】|解析)\s*[:：]?\s*/, '').trim())
+      if (parts.explanation) extra.push(parts.explanation)
+      continue
+    }
+    if (parts.explanation) extra.push(parts.explanation)
+    if (text) kept.push(text)
+  }
+  let next = explanation.trim()
+  for (const piece of extra) {
+    if (!piece) continue
+    if (next.includes(piece.slice(0, Math.min(20, piece.length)))) continue
+    next = next ? `${next}\n${piece}` : piece
+  }
+  return { options: kept.slice(0, 4), explanation: next }
+}
+
+function takeOptions(body: string): { options: string[]; stem: string; explanation: string } {
   const lines = body.split('\n')
   const options: string[] = []
   const stemLines: string[] = []
+  const explanationLines: string[] = []
   let inOption = false
+  let inExplanation = false
   for (const line of lines) {
+    if (isExplanationLine(line)) {
+      inOption = false
+      inExplanation = true
+      const rest = line.replace(/^\s*(?:【\s*解析\s*】|解析)\s*[:：]?\s*/, '').trim()
+      if (rest) explanationLines.push(rest)
+      continue
+    }
+    if (inExplanation) {
+      if (line.trim()) explanationLines.push(line.trim())
+      continue
+    }
     const hit = line.match(/^\s*([A-Da-d])[\.、．\)]\s*(.*)$/)
-    if (hit) {
+    if (hit && options.length < 4) {
       inOption = true
       options.push(clean(hit[2] || ''))
       continue
     }
-    if (inOption && options.length && line.trim() && !isQuestionStart(line)) {
+    if (hit && options.length >= 4) {
+      inOption = false
+      inExplanation = true
+      explanationLines.push(clean(`${hit[1]}. ${hit[2] || ''}`))
+      continue
+    }
+    const prose = line.trim()
+    if (
+      inOption &&
+      options.length >= 4 &&
+      /^(因为|所以|因此|综上|本题|正确项|正确选项|正确答案|[A-Da-d]项|[A-Da-d]选项)/.test(prose)
+    ) {
+      inOption = false
+      inExplanation = true
+      explanationLines.push(prose)
+      continue
+    }
+    if (inOption && options.length && prose && !isQuestionStart(line)) {
       options[options.length - 1] = clean(`${options[options.length - 1]} ${line}`)
       continue
     }
     if (!inOption) stemLines.push(line)
   }
-  return { options: options.filter(Boolean), stem: stemLines.join('\n').trim() }
+  const peeled = peelExplanationFromOptions(options.filter(Boolean), explanationLines.join('\n'))
+  return { options: peeled.options, stem: stemLines.join('\n').trim(), explanation: peeled.explanation }
 }
 
 function judgeAnswer(answer: string): '正确' | '错误' | null {
@@ -118,12 +209,15 @@ function termAndStem(rawStem: string): { term: string; stem: string } {
 function parseBlock(body: string, section: 'choice' | 'judge'): PlainHandoutQuizDraft | null {
   const answered = takeAnswer(body)
   const explained = takeExplanation(answered.rest)
-  const { options, stem: stemRaw } = takeOptions(explained.rest)
+  const picked = takeOptions(explained.rest)
+  const options = picked.options
+  const stemRaw = picked.stem
+  const explanation = [explained.explanation, picked.explanation].filter(Boolean).join('\n')
   const { term, stem } = termAndStem(stemRaw)
   if (stem.length < 6 || !answered.answer) return null
   const judged = judgeAnswer(answered.answer)
   if ((section === 'judge' || judged) && options.length < 2 && judged) {
-    return { kind: 'judge', term: term || stem.slice(0, 18), stem, options: [], correct: judged, explanation: explained.explanation }
+    return { kind: 'judge', term: term || stem.slice(0, 18), stem, options: [], correct: judged, explanation }
   }
   if (options.length < 2) return null
   const correct = choiceAnswer(answered.answer, options)
@@ -134,7 +228,7 @@ function parseBlock(body: string, section: 'choice' | 'judge'): PlainHandoutQuiz
     stem,
     options: options.slice(0, 4),
     correct,
-    explanation: explained.explanation,
+    explanation,
   }
 }
 

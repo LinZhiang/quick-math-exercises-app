@@ -14,6 +14,7 @@ import {
   appendComputerQuizAvoidStems,
   bumpComputerQuizAttempt,
   listComputerQuizAvoidStems,
+  patchComputerQuizExplanation,
   replaceComputerQuizQuestionContent,
   upsertComputerQuizWrong,
 } from '@/utils/computer/computerHandoutQuizStorage'
@@ -371,6 +372,21 @@ export function useComputerHandoutQuiz() {
     resumeQuizTimer()
   }
 
+  function updateCurrentExplanation(text: string) {
+    const q = currentQuestion.value
+    const next = text.trim()
+    if (!q) return
+    if (!next) {
+      ElMessage.warning('解析不能为空')
+      return
+    }
+    q.explanation = next
+    const row = results.value.find((item) => item.unitIndex === currentIndex.value + 1)
+    if (row) row.question.explanation = next
+    patchComputerQuizExplanation(q.fingerprint, next)
+    ElMessage.success('解析已保存')
+  }
+
   function markCarelessWrong() {
     if (phase.value !== 'running' || !submitted.value) return
     const row = results.value[results.value.length - 1]
@@ -411,6 +427,7 @@ export function useComputerHandoutQuiz() {
     submitCurrent,
     applySelfScore,
     nextQuestion,
+    updateCurrentExplanation,
     markCarelessWrong,
     resetToIdle,
   })

@@ -44,6 +44,7 @@ export function upsertComputerQuizWrong(q: ComputerQuizQuestion) {
   const now = new Date().toISOString()
   if (hit) {
     hit.wrongCount = (hit.wrongCount ?? 0) + 1
+    hit.explanation = q.explanation
     hit.updatedAt = now
   } else {
     rows.unshift({ ...q, wrongCount: 1, updatedAt: now })
@@ -90,6 +91,31 @@ export function replaceComputerQuizQuestionContent(q: ComputerQuizQuestion) {
   }
   if (hitWrong) writeJson(WRONG_KEY, wrongs)
   if (hitFav) writeJson(FAVORITE_KEY, favs)
+}
+
+export function patchComputerQuizExplanation(fingerprint: string, explanation: string) {
+  const fp = String(fingerprint || '').trim()
+  const text = String(explanation || '').trim()
+  if (!fp || !text) return
+  const now = new Date().toISOString()
+  const wrongs = listComputerQuizWrongRecords()
+  let wrongChanged = false
+  for (const row of wrongs) {
+    if (row.fingerprint !== fp) continue
+    row.explanation = text
+    row.updatedAt = now
+    wrongChanged = true
+  }
+  if (wrongChanged) writeJson(WRONG_KEY, wrongs)
+  const favs = listComputerQuizFavoriteRecords()
+  let favChanged = false
+  for (const row of favs) {
+    if (row.fingerprint !== fp) continue
+    row.explanation = text
+    row.updatedAt = now
+    favChanged = true
+  }
+  if (favChanged) writeJson(FAVORITE_KEY, favs)
 }
 
 export function removeComputerQuizWrong(fingerprint: string) {

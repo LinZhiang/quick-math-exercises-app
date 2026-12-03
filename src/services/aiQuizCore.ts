@@ -88,7 +88,7 @@ function compactHandoutForQuiz(raw: string): string {
 }
 
 function handoutQuizMaxTokens(need: number) {
-  return Math.min(8192, 1600 + need * 320)
+  return Math.min(8192, 1800 + need * 420)
 }
 
 function handoutQuizDraftsFromReply(raw: string): unknown[] {
@@ -136,7 +136,7 @@ function handoutQuizDirectionBlock(material: string, usedPoints: string[]): stri
 const HANDOUT_QUIZ_ASK_STYLE =
   '做题的人看不到讲义。题干、选项、解析都要像普通考试题，直接考查知识点本身，把概念、对象和要问的事写全。例如「CPU 的主要功能是什么」「下列关于数据总线的说法，正确的是」。禁止出现：根据讲义、依据讲义、按照讲义、结合讲义、讲义内容、讲义中、讲义里、本讲义、材料中、上文、下文、文中、本文、根据上述、根据所学。不要写「根据讲义内容，下列说法正确的是」。解析直接说明这个知识点为什么对，不要写「讲义指出」「根据讲义可知」。'
 const HANDOUT_QUIZ_SPEED_HINT =
-  '每题解析写 2～3 句即可。整份试卷一次写完，按普通试卷排：1. 题干，A. B. C. D.，单独一行【答案】，再写解析。'
+  '每题解析要写得详细、好懂：先用一句白话说出结论，再说明正确项为什么对，并点出其余选项分别错在哪里；必要时加一个很小的例子。不要只写「因为定义如此」。整份试卷一次写完，按普通试卷排：1. 题干，然后 A. B. C. D. 各占一行，每行只写选项本身。接着单独一行【答案】，再单独一行「解析：」。解析不要写进 A/B/C/D，也不要接在最后一个选项后面。'
 const HANDOUT_QUIZ_CONSISTENCY_HINT =
   '标答和解析必须同一结论：解析写「正确答案是X」则 correct 必须是 X，禁止解析否定标答。判断题不要把「继承后直接拥有全部属性/方法」这类过绝对句子标成正确。代码块必须完整可运行：调用要写出括号和参数，禁止只写 history.pushState、location.href 这种残缺 API 名。题干说「执行下列代码」却没有完整语句的，这题作废重出。JS 按教程体例：一条语句一行，写完再换行；禁止把赋值拆成 href 一行、= 一行，也禁止把多条语句挤成一行。'
 

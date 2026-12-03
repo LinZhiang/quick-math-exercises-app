@@ -15,6 +15,7 @@ import {
   appendFrontendQuizAvoidStems,
   bumpFrontendQuizAttempt,
   listFrontendQuizAvoidStems,
+  patchFrontendQuizExplanation,
   replaceFrontendQuizQuestionContent,
   upsertFrontendQuizWrong,
 } from '@/utils/frontend/frontendHandoutQuizStorage'
@@ -372,6 +373,21 @@ export function useFrontendHandoutQuiz() {
     resumeQuizTimer()
   }
 
+  function updateCurrentExplanation(text: string) {
+    const q = currentQuestion.value
+    const next = text.trim()
+    if (!q) return
+    if (!next) {
+      ElMessage.warning('解析不能为空')
+      return
+    }
+    q.explanation = next
+    const row = results.value.find((item) => item.unitIndex === currentIndex.value + 1)
+    if (row) row.question.explanation = next
+    patchFrontendQuizExplanation(q.fingerprint, next)
+    ElMessage.success('解析已保存')
+  }
+
   function markCarelessWrong() {
     if (phase.value !== 'running' || !submitted.value) return
     const row = results.value[results.value.length - 1]
@@ -412,6 +428,7 @@ export function useFrontendHandoutQuiz() {
     submitCurrent,
     applySelfScore,
     nextQuestion,
+    updateCurrentExplanation,
     markCarelessWrong,
     resetToIdle,
   })

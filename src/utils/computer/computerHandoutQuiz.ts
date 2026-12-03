@@ -1,4 +1,5 @@
 import { rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
+import { peelExplanationFromOptions } from '@/utils/quiz/plainHandoutQuiz'
 import { quizStemTooCloseToSeen } from '@/utils/quiz/handoutQuizDiversity'
 import { stripLeadingAnswerEcho } from '@/utils/quiz/stripAnswerEcho'
 
@@ -322,16 +323,6 @@ function optionIndexByText(options: string[], hint: string): number {
   return contains
 }
 
-function shuffleInPlace<T>(arr: T[]): T[] {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    const a = arr[i]!
-    arr[i] = arr[j]!
-    arr[j] = a
-  }
-  return arr
-}
-
 /** 解析与标答打架时，以解析支持的选项为准；对不上则丢掉。 */
 function reconcileByExplanation(options: string[], claimed: number, explanation: string): number {
   const exp = compactText(explanation)
@@ -461,7 +452,12 @@ export function parseComputerQuizAiItem(
     for (const x of options) {
       if (!uniq.some((u) => compactText(u) === compactText(x))) uniq.push(x)
     }
-    options = uniq.slice(0, 4)
+    const peeled = peelExplanationFromOptions(
+      uniq.slice(0, 4).map((opt) => opt.replace(/^[A-Da-d][\.、．\)]\s*/, '').trim() || opt),
+      explanation,
+    )
+    options = peeled.options
+    explanation = peeled.explanation
     if (options.length < 2) return null
   }
 
@@ -476,12 +472,6 @@ export function parseComputerQuizAiItem(
 
   const correctText = options[correctIndex] ?? ''
   if (!correctText) return null
-  if (kind === 'choice') {
-    const rest = options.filter((_, i) => i !== correctIndex)
-    options = shuffleInPlace([correctText, ...rest])
-    correctIndex = options.findIndex((x) => compactText(x) === compactText(correctText))
-    if (correctIndex < 0) return null
-  }
 
   return {
     fingerprint: buildComputerQuizFingerprint({ kind, stem, correctText }),

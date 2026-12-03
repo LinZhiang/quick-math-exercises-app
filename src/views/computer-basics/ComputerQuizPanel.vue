@@ -111,6 +111,32 @@ const displayQ = computed(() => {
   return { ...q, ...sanitizeComputerQuizForDisplay(q) }
 })
 
+const editingExplanation = ref(false)
+const explanationDraft = ref('')
+
+const canEditExplanation = computed(() => {
+  if (!test.submitted || !lastResult.value || !displayQ.value) return false
+  if (displayQ.value.kind === 'short') return test.selfScore === 'partial' || test.selfScore === 'zero'
+  return !lastResult.value.correct
+})
+
+function startEditExplanation() {
+  explanationDraft.value = test.currentQuestion?.explanation ?? ''
+  editingExplanation.value = true
+}
+
+function saveExplanation() {
+  test.updateCurrentExplanation(explanationDraft.value)
+  if (explanationDraft.value.trim()) editingExplanation.value = false
+}
+
+watch(
+  () => test.currentIndex,
+  () => {
+    editingExplanation.value = false
+  },
+)
+
 const canMarkCareless = computed(() => {
   if (props.skipWrongBook || test.skipWrongBook) return false
   if (!test.submitted || test.carelessMarked || lastResult.value?.correct) return false
@@ -239,7 +265,8 @@ const quizAskQuestion = computed((): ComputerAskQuestionContext | null => {
           :disabled="test.submitted"
           @click="test.selectOption(i)"
         >
-          {{ opt }}
+          <span v-if="displayQ.kind === 'choice'" class="cb-quiz__opt-letter">{{ 'ABCD'[i] }}.</span>
+          <span>{{ opt }}</span>
         </button>
       </div>
       <div v-if="test.submitted" class="cb-quiz__reveal">
@@ -248,7 +275,7 @@ const quizAskQuestion = computed((): ComputerAskQuestionContext | null => {
           <div class="cb-quiz__ref">
             <RichTextView :html="displayQ.correctText" />
           </div>
-          <RichTextView v-if="displayQ.explanation" :html="displayQ.explanation" />
+          <RichTextView v-if="displayQ.explanation && !editingExplanation" :html="displayQ.explanation" />
           <div class="cb-quiz__self">
             <p class="cb-quiz__self-label">对照后给自己打分</p>
             <div class="cb-quiz__self-btns">
@@ -280,8 +307,18 @@ const quizAskQuestion = computed((): ComputerAskQuestionContext | null => {
           <p :class="lastResult?.correct ? 'is-ok' : 'is-bad'">
             {{ lastResult?.correct ? '回答正确' : `正确答案：${displayQ.correctText}` }}
           </p>
-          <RichTextView v-if="displayQ.explanation" :html="displayQ.explanation" />
+          <RichTextView v-if="displayQ.explanation && !editingExplanation" :html="displayQ.explanation" />
         </template>
+        <div v-if="canEditExplanation" class="cb-quiz__explain-edit">
+          <el-button v-if="!editingExplanation" link type="primary" @click="startEditExplanation">修改解析</el-button>
+          <template v-else>
+            <el-input v-model="explanationDraft" type="textarea" :rows="6" placeholder="把这道题的解析改成你自己的说法" />
+            <div class="cb-quiz__explain-actions">
+              <el-button type="primary" @click="saveExplanation">保存解析</el-button>
+              <el-button @click="editingExplanation = false">取消</el-button>
+            </div>
+          </template>
+        </div>
       </div>
     </template>
 
@@ -572,6 +609,9 @@ const quizAskQuestion = computed((): ComputerAskQuestionContext | null => {
 
 .cb-quiz__opt {
   appearance: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   text-align: left;
   padding: 10px 12px;
   border: 1px solid var(--app-border-soft);
@@ -579,6 +619,12 @@ const quizAskQuestion = computed((): ComputerAskQuestionContext | null => {
   background: #fff;
   font: inherit;
   cursor: pointer;
+}
+
+.cb-quiz__opt-letter {
+  flex: none;
+  font-weight: 700;
+  line-height: 1.6;
 }
 
 .cb-quiz__opt.is-picked {
@@ -598,6 +644,17 @@ const quizAskQuestion = computed((): ComputerAskQuestionContext | null => {
 .cb-quiz__reveal {
   min-width: 0;
   max-width: 100%;
+}
+
+.cb-quiz__explain-edit {
+  margin-top: 10px;
+}
+
+.cb-quiz__explain-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .cb-quiz__reveal .is-ok,
