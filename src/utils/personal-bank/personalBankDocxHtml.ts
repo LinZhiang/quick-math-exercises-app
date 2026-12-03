@@ -1051,17 +1051,29 @@ function toFileChild(
   handout = false,
   afterCode = false,
   pageBreak = false,
+  note = false,
 ): FileChild {
   if (block.kind === 'code') return codeBlockTable(block.lines, pageBreak, CODE_BG, block.inset ?? 0)
   if (block.kind === 'table') return block.table
   const { spacing: _ignored, pageBreakBefore: extraBreak, ...rest } = block.extra ?? {}
+  const baseSpacing = paragraphSpacing(block, handout, afterCode, pageBreak || extraBreak)
   return bodyParagraph(block.children, {
     ...extra,
     ...rest,
     pageBreakBefore: pageBreak || extraBreak,
     contextualSpacing: true,
-    spacing: paragraphSpacing(block, handout, afterCode, pageBreak || extraBreak),
+    spacing: note ? { before: 40, after: 40, line: 360, lineRule: 'auto' } : baseSpacing,
+    ...(note ? noteParagraphStyle() : {}),
   })
+}
+
+function noteParagraphStyle(): Pick<IParagraphOptions, 'shading' | 'border'> {
+  return {
+    shading: { type: ShadingType.CLEAR, fill: 'FBF6EE' },
+    border: {
+      left: { style: BorderStyle.SINGLE, size: 18, color: 'C47B4A', space: 8 },
+    },
+  }
 }
 
 function zeroFirstHeadingBefore(blocks: HtmlBlock[]) {
@@ -1085,10 +1097,16 @@ export async function htmlToDocxBlocks(
     indent?: number
     handout?: boolean
     pageBreakFirst?: boolean
+    /** 解析等说明文字：浅底加左侧色条，和题干、选项分开。 */
+    note?: boolean
   },
 ): Promise<FileChild[]> {
   const prefix = options?.prefix ?? []
-  const extra: Omit<IParagraphOptions, 'children'> = options?.indent != null ? { indent: { left: options.indent } } : {}
+  const note = Boolean(options?.note)
+  const extra: Omit<IParagraphOptions, 'children'> = {
+    ...(options?.indent != null ? { indent: { left: options.indent } } : {}),
+    ...(note ? noteParagraphStyle() : {}),
+  }
   const handout = Boolean(options?.handout)
   const pageBreakFirst = Boolean(options?.pageBreakFirst)
   const root = parseRoot(html)
@@ -1107,6 +1125,7 @@ export async function htmlToDocxBlocks(
         handout,
         handout && offset + i > 0 && isCodeLike(blocks[offset + i - 1]),
         pageBreakFirst && offset + i === 0 && (b.kind === 'p' || b.kind === 'code'),
+        note,
       ),
     )
   if (!prefix.length) {
@@ -1123,7 +1142,10 @@ export async function htmlToDocxBlocks(
         ...first.extra,
         pageBreakBefore: pageBreakFirst,
         contextualSpacing: true,
-        spacing: paragraphSpacing(first, handout, false, pageBreakFirst),
+        spacing: note
+          ? { before: 80, after: 40, line: 360, lineRule: 'auto' }
+          : paragraphSpacing(first, handout, false, pageBreakFirst),
+        ...(note ? noteParagraphStyle() : {}),
       }),
       ...mapped(blocks.slice(1), 1),
     ]

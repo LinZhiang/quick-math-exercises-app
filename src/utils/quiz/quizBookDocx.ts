@@ -1,6 +1,8 @@
-import { Document, Packer, Paragraph, type FileChild } from 'docx'
+import { Document, Packer, Paragraph, type FileChild, type ParagraphChild } from 'docx'
+import { highlightHandoutCodeHtml } from '@/utils/markdown/highlightHandoutCode'
 import { saveExportedFile } from '@/utils/markdown/handoutExport'
-import { textRun } from '@/utils/personal-bank/personalBankDocxHtml'
+import { markdownToDisplaySafeHtml } from '@/utils/markdown/markdownToHtml'
+import { htmlToDocxBlocks, textRun } from '@/utils/personal-bank/personalBankDocxHtml'
 
 const FONT = 'Microsoft YaHei'
 const LETTERS = 'ABCDEFGH'
@@ -24,27 +26,12 @@ function safeFileName(title: string): string {
   return name.slice(0, 80)
 }
 
-function plainLines(raw: string): string[] {
-  let text = String(raw ?? '').replace(/\r\n/g, '\n')
-  text = text.replace(/<br\s*\/?>/gi, '\n')
-  text = text.replace(/<\/(p|div|li|h[1-6]|pre|tr|blockquote)>/gi, '\n')
-  text = text.replace(/<[^>]+>/g, '')
-  text = text
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-  text = text.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1')
-  const out: string[] = []
-  for (const line of text.split('\n')) {
-    const cleaned = line.replace(/[ \t]+$/g, '').replace(/^[ \t]*#{1,6}\s+/, '')
-    if (!cleaned.trim()) continue
-    if (cleaned.trim() === '```' || /^```[\w-]*$/.test(cleaned.trim())) continue
-    out.push(cleaned)
-  }
-  return out
+function quizRichHtml(raw: string): string {
+  const text = String(raw ?? '').replace(/\r\n/g, '\n').trim()
+  if (!text) return ''
+  const looksHtml = /<(p|pre|div|ul|ol|table|h[1-6])\b/i.test(text) && /<\/(p|pre|div|ul|ol|table|h[1-6])>/i.test(text)
+  if (looksHtml) return highlightHandoutCodeHtml(text)
+  return highlightHandoutCodeHtml(markdownToDisplaySafeHtml(text))
 }
 
 function stripLeadingLetter(text: string): string {
@@ -67,61 +54,61 @@ function collectRecords(node: QuizBookDocxNode): QuizBookDocxRecord[] {
   return out
 }
 
-function pushLines(
-  children: FileChild[],
-  lines: string[],
-  options: { before?: number; indent?: number; prefix?: string; boldPrefix?: boolean },
-) {
-  const body = lines.length ? lines : ['']
-  body.forEach((line, index) => {
-    const runs = []
-    if (index === 0 && options.prefix) {
-      runs.push(textRun(options.prefix, { bold: options.boldPrefix !== false, font: FONT, size: 22 }))
-    }
-    runs.push(textRun(line, { font: FONT, size: 22 }))
-    children.push(
-      new Paragraph({
-        spacing: { before: index === 0 ? (options.before ?? 0) : 0, after: 40, line: 360 },
-        indent: options.indent ? { left: options.indent } : undefined,
-        children: runs,
-      }),
-    )
-  })
+function labelRun(text: string, color = '0F172A'): ParagraphChild {
+  return textRun(text, { bold: true, font: FONT, size: 22, color })
 }
 
-function pushQuestion(children: FileChild[], index: number, record: QuizBookDocxRecord) {
-  const stem = plainLines(record.stem)
-  const head = stem[0] || '（无题干）'
+async function pushRich(
+  children: FileChild[],
+  raw: string,
+  options: { prefix?: ParagraphChild[]; indent?: number; fallback?: string; note?: boolean },
+) {
+  const html = quizRichHtml(raw) || (options.fallback ? `<p>${options.fallback}</p>` : '')
+  if (!html) return
+  const blocks = await htmlToDocxBlocks(html, {
+    prefix: options.prefix,
+    indent: options.indent,
+    handout: true,
+    note: options.note,
+  })
+  children.push(...blocks)
+}
+
+async function pushQuestion(children: FileChild[], index: number, record: QuizBookDocxRecord) {
   children.push(
     new Paragraph({
-      spacing: { before: 220, after: 60, line: 360 },
-      children: [textRun(`${index}. ${head}`, { bold: true, font: FONT, size: 22 })],
+      spacing: { before: 200, after: 0, line: 40, lineRule: 'exact' },
+      children: [textRun('', { size: 2 })],
     }),
   )
-  if (stem.length > 1) {
-    pushLines(children, stem.slice(1), { indent: 280, before: 0 })
-  }
+  await pushRich(children, record.stem, {
+    prefix: [labelRun(`${index}. `)],
+    fallback: '（无题干）',
+  })
   const options = (record.options || []).map((item) => String(item ?? '').trim()).filter(Boolean)
-  if (options.length) {
-    options.forEach((option, optionIndex) => {
-      const letter = LETTERS[optionIndex] ?? String(optionIndex + 1)
-      const lines = plainLines(stripLeadingLetter(option))
-      pushLines(children, lines.length ? lines : [option], {
-        before: 20,
-        indent: 360,
-        prefix: `${letter}. `,
-      })
+  for (let optionIndex = 0; optionIndex < options.length; optionIndex += 1) {
+    const letter = LETTERS[optionIndex] ?? String(optionIndex + 1)
+    await pushRich(children, stripLeadingLetter(options[optionIndex] ?? ''), {
+      prefix: [labelRun(`${letter}. `, '1D4ED8')],
+      indent: 360,
+      fallback: ' ',
     })
   }
-  const explanation = plainLines(record.explanation)
-  pushLines(children, explanation.length ? explanation : ['（暂无）'], {
-    before: 80,
-    indent: 280,
-    prefix: '解析：',
+  children.push(
+    new Paragraph({
+      spacing: { before: 80, after: 0, line: 40, lineRule: 'exact' },
+      children: [textRun('', { size: 2 })],
+    }),
+  )
+  await pushRich(children, record.explanation, {
+    prefix: [labelRun('解析：', '9A3412')],
+    indent: 120,
+    note: true,
+    fallback: '（暂无）',
   })
 }
 
-function buildChildren(roots: QuizBookDocxNode[]): FileChild[] {
+async function buildChildren(roots: QuizBookDocxNode[]): Promise<FileChild[]> {
   const children: FileChild[] = []
   let started = false
   for (const root of roots) {
@@ -139,7 +126,9 @@ function buildChildren(roots: QuizBookDocxNode[]): FileChild[] {
     )
     started = true
     if (direct.length) {
-      direct.forEach((record, index) => pushQuestion(children, index + 1, record))
+      for (let index = 0; index < direct.length; index += 1) {
+        await pushQuestion(children, index + 1, direct[index]!)
+      }
     }
     for (const group of groups) {
       children.push(
@@ -148,14 +137,16 @@ function buildChildren(roots: QuizBookDocxNode[]): FileChild[] {
           children: [textRun(group.name || '未命名', { bold: true, font: FONT, size: 30, color: '1E3A8A' })],
         }),
       )
-      group.records.forEach((record, index) => pushQuestion(children, index + 1, record))
+      for (let index = 0; index < group.records.length; index += 1) {
+        await pushQuestion(children, index + 1, group.records[index]!)
+      }
     }
   }
   return children
 }
 
 export async function quizBookDocxBlob(title: string, roots: QuizBookDocxNode[]): Promise<Blob> {
-  const children = buildChildren(roots)
+  const children = await buildChildren(roots)
   if (!children.length) throw new Error('没有可下载的题目')
   const doc = new Document({
     title: title || '题目整理',
