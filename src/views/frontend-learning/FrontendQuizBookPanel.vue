@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { ArrowRight, Document, Folder, FolderOpened } from '@element-plus/icons-vue'
+import { exportQuizBookDocx } from '@/utils/quiz/quizBookDocx'
 import {
   frontendQuizBookTick,
   listFrontendQuizFavoriteRecords,
@@ -21,6 +23,7 @@ const router = useRouter()
 const tab = ref<'wrong' | 'favorite'>('wrong')
 const catalog = ref<FrontendTreeNode[]>([])
 const loading = ref(true)
+const exporting = ref(false)
 const expanded = ref<Record<string, boolean>>({})
 
 const wrongs = computed(() => {
@@ -82,6 +85,23 @@ watch(wenguAuthTick, () => {
 onMounted(() => {
   void loadCatalog()
 })
+
+async function downloadDocx() {
+  if (!bookTree.value.length) {
+    ElMessage.warning('当前没有可下载的题目')
+    return
+  }
+  exporting.value = true
+  try {
+    const label = tab.value === 'wrong' ? '错题' : '收藏'
+    await exportQuizBookDocx(`前端学习-${label}`, bookTree.value)
+    ElMessage.success('Word 已生成')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '下载失败')
+  } finally {
+    exporting.value = false
+  }
+}
 </script>
 
 <template>
@@ -91,6 +111,16 @@ onMounted(() => {
         <el-radio-button value="wrong">错题 {{ wrongs.length }}</el-radio-button>
         <el-radio-button value="favorite">收藏 {{ favs.length }}</el-radio-button>
       </el-radio-group>
+      <el-button
+        size="small"
+        type="primary"
+        plain
+        :loading="exporting"
+        :disabled="loading || !sourceRows.length"
+        @click="downloadDocx"
+      >
+        下载 Word
+      </el-button>
     </div>
 
     <div v-if="loading" class="computer-busy-panel">
@@ -150,6 +180,11 @@ onMounted(() => {
 
 .cb-book__tabs {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .computer-busy-panel {
