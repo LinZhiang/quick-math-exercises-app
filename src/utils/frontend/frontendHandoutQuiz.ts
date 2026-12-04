@@ -211,10 +211,10 @@ export function frontendHandoutLooksLikeProgramming(material: string): boolean {
 function lineLooksLikeBareJs(ln: string): boolean {
   const t = ln.trim()
   if (!t) return false
-  if (/^[\u4e00-\u9fff]/.test(t)) return false
-  if (/[\u4e00-\u9fff]/.test(t) && !/[{};=]|function\b|const\b|let\b|var\b|=>/.test(t)) return false
+  if (/^[\u4e00-\u9fff]/.test(t) && !/[{};=]|function\b|const\b|let\b|var\b|yield\b|=>/.test(t)) return false
+  if (/[\u4e00-\u9fff]/.test(t) && !/[{};=]|function\b|const\b|let\b|var\b|yield\b|=>/.test(t)) return false
   return (
-    /^(?:const|let|var|function|class|console|import|export)\b/.test(t) ||
+    /^(?:const|let|var|function\*?|class|console|import|export|yield|return|throw)\b/.test(t) ||
     /^(?:if|for|while|switch)\s*\(/.test(t) ||
     (/^(?:return|else|try|catch|case)\b/.test(t) && /[;{}()=]/.test(t)) ||
     /[{};]$/.test(t) ||
@@ -242,7 +242,7 @@ function promoteBareJsFences(text: string): string {
     buf = []
   }
   for (const ln of lines) {
-    if (lineLooksLikeBareJs(ln) || (buf.length > 0 && !ln.trim())) buf.push(ln)
+    if (lineContinuesJsBlock(ln, buf)) buf.push(ln)
     else {
       flush()
       out.push(ln)
@@ -250,6 +250,40 @@ function promoteBareJsFences(text: string): string {
   }
   flush()
   return out.join('\n')
+}
+
+function jsBufferStillOpen(buf: string[]): boolean {
+  let braces = 0
+  const text = buf.join('\n')
+  let str: string | null = null
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!
+    if (str) {
+      if (ch === '\\') {
+        i += 1
+        continue
+      }
+      if (ch === str) str = null
+      continue
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      str = ch
+      continue
+    }
+    if (ch === '{') braces += 1
+    else if (ch === '}') braces -= 1
+  }
+  return braces > 0
+}
+
+function lineContinuesJsBlock(ln: string, buf: string[]): boolean {
+  if (lineLooksLikeBareJs(ln)) return true
+  if (!buf.length) return false
+  if (!ln.trim()) return true
+  if (!jsBufferStillOpen(buf)) return false
+  const t = ln.trim()
+  if (/^[\u4e00-\u9fff]/.test(t) && !/[{};=]|function\b|yield\b|=>/.test(t)) return false
+  return true
 }
 
 function extractUnfencedJsLines(text: string): string {
@@ -264,7 +298,7 @@ function extractUnfencedJsLines(text: string): string {
     buf = []
   }
   for (const ln of lines) {
-    if (lineLooksLikeBareJs(ln) || (buf.length > 0 && !ln.trim())) buf.push(ln)
+    if (lineContinuesJsBlock(ln, buf)) buf.push(ln)
     else flush()
   }
   flush()
@@ -286,7 +320,7 @@ function splitProseAndJsLines(body: string): string {
     buf = []
   }
   for (const ln of lines) {
-    if (lineLooksLikeBareJs(ln) || (buf.length > 0 && !ln.trim())) buf.push(ln)
+    if (lineContinuesJsBlock(ln, buf)) buf.push(ln)
     else {
       flush()
       out.push(ln)
@@ -485,12 +519,39 @@ function restoreQuizHtml(html: string): string {
     .replace(/\sstyle\s*=\s*(["'])[\s\S]*?\1/gi, '')
 }
 
+function collectFenceBodies(text: string): string[] {
+  const out: string[] = []
+  const re = /```[^\n]*\r?\n([\s\S]*?)```/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(String(text ?? '')))) {
+    const body = String(m[1] ?? '').trim()
+    if (body) out.push(body)
+  }
+  return out
+}
+
+/** 渲染把代码块弄丢时，按原文围栏补回黑底代码。 */
+function ensureStemCodeVisible(source: string, html: string): string {
+  if (/<pre\b/i.test(html)) return html
+  const bodies = collectFenceBodies(source)
+  if (!bodies.length) return html
+  const blocks = bodies
+    .map((body) => highlightHandoutCodeHtml(`\`\`\`js\n${body}\n\`\`\``))
+    .filter((block) => /<pre\b/i.test(block))
+    .join('')
+  return blocks ? `${html}${blocks}` : html
+}
+
 /** 测验题干/选项/解析：Markdown + 讲义同款 JS 代码块。 */
 export function formatFrontendQuizRichHtml(text: string, role: QuizHtmlRole = 'stem'): string {
   const t = polishFrontendQuizJargon(String(text ?? '').trim())
   if (!t) return ''
   const prepared = tameQuizMarkdown(repairUnmatchedInlineTicks(unwrapProseJsFences(t)), role)
-  const finish = (html: string) => restoreQuizHtml(html)
+  const finish = (html: string) => {
+    const restored = restoreQuizHtml(html)
+    if (role === 'option' || role === 'answer') return restored
+    return ensureStemCodeVisible(t, restored)
+  }
   if (role === 'option' || role === 'answer') return finish(formatQuizAnswerHtml(prepared))
   if (isJsOnlySnippet(prepared) && !jsSourceLooksLikeProse(prepared)) {
     const src = unwrapQuizOptionToJs(prepared)
@@ -652,20 +713,31 @@ function stemAsksForCodeSample(stem: string): boolean {
   const t = String(stem ?? '')
   return (
     /阅读.{0,16}代码/.test(t) ||
+    /执行.{0,12}代码/.test(t) ||
     /下列代码|下面这段代码|下面的代码|以下代码/.test(t) ||
     /运行.{0,12}代码/.test(t) ||
-    /代码.{0,20}(输出|运行结果|打印|返回)/.test(t) ||
+    /代码.{0,20}(输出|运行结果|打印|返回|的结果)/.test(t) ||
     /最后一行.{0,16}(输出|结果)/.test(t) ||
     /看代码/.test(t)
   )
 }
 
+/** 题干里要有能看的程序，不能只留 `[...g()]` 这种调用。 */
+function quizStemHasVisibleProgram(stem: string): boolean {
+  const js = extractJsFromQuizStem(stem).trim()
+  if (!js) return false
+  if (/\b(?:function|class|const|let|var|import|export)\b/.test(js)) return true
+  if (/console\.\w+\s*\(/.test(js)) return true
+  return js.split('\n').filter((line) => line.trim()).length >= 3
+}
+
 function attachMissingStemCode(stem: string, explanation: string): string {
   if (!stemAsksForCodeSample(stem)) return stem
-  if (extractJsFromQuizStem(stem).trim()) return stem
-  const fromExp = extractJsFromQuizStem(explanation)
-  if (!fromExp.trim() || jsSourceLooksLikeProse(fromExp)) return stem
-  return `${String(stem).trim()}\n\n\`\`\`js\n${fromExp.trim()}\n\`\`\``
+  if (quizStemHasVisibleProgram(stem)) return stem
+  const fromExp = extractJsFromQuizStem(explanation).trim()
+  if (!fromExp || jsSourceLooksLikeProse(fromExp)) return stem
+  if (!/\b(?:function|class|const|let|var|yield|console)\b/.test(fromExp) && !fromExp.includes('\n')) return stem
+  return `${String(stem).trim()}\n\n\`\`\`js\n${fromExp}\n\`\`\``
 }
 
 function stripJsStringsAndComments(js: string): string {
@@ -752,7 +824,7 @@ export function frontendQuizItemUnrigorous(input: {
   if (explanationContradictsCorrect(correct, explanation)) return true
   const js = extractJsFromQuizStem(stem)
   if (/严格来说.{0,24}(错|不对)|选项里没有|如果选项不包含|都是错的|都不对/.test(explanation)) return true
-  if (stemAsksForCodeSample(stem) && !js.trim()) return true
+  if (stemAsksForCodeSample(stem) && !quizStemHasVisibleProgram(stem)) return true
   if (!js.trim()) return false
   if (looksTruncatedJs(js)) return true
   const runtime = isRuntimeOutputQuestion(stem, js)
@@ -908,6 +980,26 @@ function resolveQuizSourceMeta(
   }
 }
 
+function acceptFrontendQuizQuestion(q: FrontendQuizQuestion): FrontendQuizQuestion | null {
+  const stem = attachMissingStemCode(q.stem, q.explanation)
+  const next: FrontendQuizQuestion = {
+    ...q,
+    stem,
+    fingerprint: buildFrontendQuizFingerprint({ kind: q.kind, stem, correctText: q.correctText }),
+  }
+  if (
+    frontendQuizItemUnrigorous({
+      stem: next.stem,
+      correctText: next.correctText,
+      explanation: next.explanation,
+      options: next.options,
+    })
+  ) {
+    return null
+  }
+  return next
+}
+
 export function parseFrontendQuizAiItem(
   raw: unknown,
   meta: {
@@ -956,7 +1048,7 @@ export function parseFrontendQuizAiItem(
     ) {
       nextKind = 'short'
     }
-    return {
+    return acceptFrontendQuizQuestion({
       fingerprint: buildFrontendQuizFingerprint({ kind: nextKind, stem, correctText }),
       kind: nextKind,
       term,
@@ -968,7 +1060,7 @@ export function parseFrontendQuizAiItem(
       itemId: source.itemId,
       itemTitle: source.itemTitle,
       learningPath,
-    }
+    })
   }
 
   const distractorsRaw = Array.isArray(o.distractors)
@@ -1023,7 +1115,7 @@ export function parseFrontendQuizAiItem(
   const correctText = options[correctIndex] ?? ''
   if (!correctText) return null
 
-  return {
+  return acceptFrontendQuizQuestion({
     fingerprint: buildFrontendQuizFingerprint({ kind, stem, correctText }),
     kind,
     term,
@@ -1035,7 +1127,7 @@ export function parseFrontendQuizAiItem(
     itemId: source.itemId,
     itemTitle: source.itemTitle,
     learningPath,
-  }
+  })
 }
 
 export function normalizeCalcAnswer(s: string): string {

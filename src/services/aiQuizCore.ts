@@ -446,7 +446,7 @@ export async function requestFrontendHandoutQuiz(input: {
     HANDOUT_QUIZ_CONSISTENCY_HINT,
     '按给出的专节方向出题，每题换一个知识点。内容以讲义为准。',
     '禁止 falsy/truthy，写成假值/真值或具体值。完整代码用 ```js 代码块；短关键字用行内反引号。',
-    '问运行结果时 stem 里必须带完整代码。解析用中文，不要把整段解析放进代码块。',
+    '问运行结果时，stem 里必须有 ```js 代码块，函数定义、变量和要执行的语句都写在这个代码块里。不能只留「执行下列代码」和 `[...g()]` 这种调用却不写出 g 的定义。缺了可运行代码的题作废重出。解析用中文，不要把整段解析放进代码块。',
   ].join('\n')
   const user = [
     `讲义标题：${input.title}`,

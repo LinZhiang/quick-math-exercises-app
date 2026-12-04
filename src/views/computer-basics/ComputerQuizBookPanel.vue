@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { ArrowRight, Document, Folder, FolderOpened } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowRight, Document, Folder, FolderOpened, MoreFilled } from '@element-plus/icons-vue'
 import { exportQuizBookDocx } from '@/utils/quiz/quizBookDocx'
 import {
   computerQuizBookTick,
@@ -13,10 +13,17 @@ import {
   buildComputerQuizBookTree,
   defaultExpandedQuizBookIds,
   flattenComputerQuizBookRows,
+  type ComputerQuizBookRow,
   type ComputerQuizBookTreeNode,
 } from '@/utils/computer/computerQuizBookTree'
-import { loadComputerBasicsTree, type ComputerTreeNode, clearComputerBasicsCache } from '@/utils/computer/computerBasics'
-import { wenguAuthTick } from '@/utils/computer/wenguAuthStore'
+import {
+  clearComputerBasicsCache,
+  createComputerNode,
+  loadComputerBasicsTree,
+  renameComputerNode,
+  type ComputerTreeNode,
+} from '@/utils/computer/computerBasics'
+import { isWenguAdmin, wenguAuthTick } from '@/utils/computer/wenguAuthStore'
 import ComputerBusyHint from './ComputerBusyHint.vue'
 
 const router = useRouter()
@@ -35,6 +42,66 @@ const favs = computed(() => {
   return listComputerQuizFavoriteRecords()
 })
 const sourceRows = computed(() => (tab.value === 'wrong' ? wrongs.value : favs.value))
+const isAdmin = computed(() => {
+  void wenguAuthTick.value
+  return isWenguAdmin()
+})
+
+function canManageRow(row: ComputerQuizBookRow) {
+  return isAdmin.value && row.id !== '__other__' && !row.id.startsWith('orphan:')
+}
+
+function isPromptCancel(error: unknown) {
+  return error === 'cancel' || error === 'close'
+}
+
+async function promptName(title: string, initial = '') {
+  await new Promise((resolve) => window.setTimeout(resolve, 60))
+  const { value } = await ElMessageBox.prompt('请输入名称', title, {
+    confirmButtonText: '确定',
+    cancelButtonText: '取消',
+    inputValue: initial,
+    inputPattern: /\S+/,
+    inputErrorMessage: '名称不能为空',
+  })
+  return String(value ?? '').trim()
+}
+
+async function reloadCatalog() {
+  clearComputerBasicsCache()
+  catalog.value = await loadComputerBasicsTree(true)
+}
+
+async function onRowCommand(cmd: string | number, row: ComputerQuizBookRow) {
+  const key = String(cmd)
+  try {
+    if (key === 'edit' && row.kind === 'entry') {
+      void router.push({
+        name: 'computer-item',
+        params: { itemId: row.id },
+        query: { edit: '1' },
+      })
+      return
+    }
+    if (key === 'edit') {
+      const name = await promptName('编辑分类', row.name)
+      await renameComputerNode(row.id, name)
+      await reloadCatalog()
+      ElMessage.success('已保存')
+      return
+    }
+    if (key === 'add-child') {
+      const name = await promptName('新建小类')
+      await createComputerNode({ name, parentId: row.id })
+      expanded.value = { ...expanded.value, [row.id]: true }
+      await reloadCatalog()
+      ElMessage.success('已新建小类，可在讲义目录里看到')
+    }
+  } catch (error) {
+    if (isPromptCancel(error)) return
+    ElMessage.error(error instanceof Error ? error.message : '操作失败')
+  }
+}
 
 const bookTree = computed(() => buildComputerQuizBookTree(catalog.value, sourceRows.value))
 
@@ -160,6 +227,22 @@ async function downloadDocx() {
               <span>{{ row.name }}</span>
               <span class="cb-book-tree__count">{{ row.totalCount }}</span>
             </button>
+            <el-dropdown
+              v-if="canManageRow(row)"
+              trigger="click"
+              teleported
+              @command="(cmd) => onRowCommand(cmd, row)"
+            >
+              <button type="button" class="cb-book-tree__more" aria-label="分类操作" @click.stop>
+                <el-icon :size="16"><MoreFilled /></el-icon>
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                  <el-dropdown-item v-if="row.kind === 'branch'" command="add-child">新建小类</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
         </li>
       </ul>
@@ -253,6 +336,26 @@ async function downloadDocx() {
 .cb-book-tree__caret.is-ghost {
   opacity: 0.28;
   cursor: default;
+}
+
+.cb-book-tree__more {
+  appearance: none;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: rgb(15 23 42 / 4%);
+  color: var(--app-text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.cb-book-tree__main :deep(.el-dropdown) {
+  flex: 0 0 auto;
 }
 
 .cb-book-tree__name {

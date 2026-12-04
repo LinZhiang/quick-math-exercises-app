@@ -211,7 +211,7 @@ function toggleAdmin(id: string) {
 
 function onTreePointerDown(e: PointerEvent) {
   const target = e.target as HTMLElement | null
-  if (target?.closest('.computer-tree__more')) return
+  if (target?.closest('.computer-tree__more, .computer-tree__admin, .el-overlay, .el-message-box')) return
   if (target?.closest('.computer-tree__line.is-admin-open')) return
   adminOpenId.value = ''
 }
@@ -378,14 +378,15 @@ function openEntry(entry: FrontendTreeEntry, edit = false) {
 }
 
 function openFrontendItem(itemId: string, edit = false) {
-  const loc = { name: 'frontend-item' as const, params: { itemId } }
-  void router.push(loc).then(() => {
-    if (!edit) return
-    void router.push({ ...loc, query: { edit: '1' } })
+  void router.push({
+    name: 'frontend-item',
+    params: { itemId },
+    query: edit ? { edit: '1' } : {},
   })
 }
 
 async function promptName(title: string, initial = '') {
+  await new Promise((resolve) => window.setTimeout(resolve, 60))
   const { value } = await ElMessageBox.prompt('请输入名称', title, {
     confirmButtonText: '确定',
     cancelButtonText: '取消',
@@ -1043,9 +1044,7 @@ onBeforeUnmount(() => {
           :data-tree-id="row.id"
           :style="{ '--tree-depth': row.depth }"
           role="treeitem"
-          :draggable="isAdmin"
           :aria-expanded="row.kind === 'branch' ? Boolean(expanded[row.id]) : undefined"
-          @dragstart="onRowDragStart($event, row)"
           @dragover="onRowDragOver($event, row)"
           @drop="onRowDrop($event, row)"
           @dragend="onRowDragEnd"
@@ -1081,6 +1080,8 @@ onBeforeUnmount(() => {
                   'is-open': expanded[row.id],
                   'is-clickable': row.expandable,
                 }"
+                :draggable="isAdmin"
+                @dragstart.stop="onRowDragStart($event, row)"
                 @click="toggle(row.id, row.expandable)"
               >
                 <el-icon class="computer-tree__kind" :size="16">
@@ -1140,9 +1141,9 @@ onBeforeUnmount(() => {
                   下载
                 </button>
                 <template v-if="isAdmin">
-                  <button type="button" class="computer-tree__icon" @click.stop="onAddChild(row.id)">小类</button>
-                  <button type="button" class="computer-tree__icon" @click.stop="onAddItem(row.id)">新增讲义</button>
-                  <button type="button" class="computer-tree__icon" @click.stop="onRenameNode(row.id, row.name)">改名</button>
+                  <button type="button" class="computer-tree__icon" draggable="false" @click.stop="onAddChild(row.id)">新建小类</button>
+                  <button type="button" class="computer-tree__icon" draggable="false" @click.stop="onAddItem(row.id)">新增讲义</button>
+                  <button type="button" class="computer-tree__icon" draggable="false" @click.stop="onRenameNode(row.id, row.name)">编辑</button>
                   <button type="button" class="computer-tree__icon" @click.stop="onTogglePrivate(row)">
                     {{ row.ownPrivate ? '对外公开' : '设为私密' }}
                   </button>
@@ -1168,7 +1169,7 @@ onBeforeUnmount(() => {
                   下载
                 </button>
                 <template v-if="isAdmin">
-                  <button type="button" class="computer-tree__icon" @click.stop="openEntry(row.entry, true)">编辑</button>
+                  <button type="button" class="computer-tree__icon" draggable="false" @click.stop="openEntry(row.entry, true)">编辑</button>
                   <button type="button" class="computer-tree__icon" @click.stop="onTogglePrivate(row)">
                     {{ row.ownPrivate ? '对外公开' : '设为私密' }}
                   </button>
@@ -1372,8 +1373,13 @@ onBeforeUnmount(() => {
   scroll-margin: 12px;
 }
 
-.computer-tree__row.is-draggable {
+.computer-tree__row.is-draggable .computer-tree__toggle,
+.computer-tree__row.is-draggable .computer-tree__leaf {
   cursor: grab;
+}
+
+.computer-tree__row:has(.computer-tree__admin.is-open) {
+  z-index: 2;
 }
 
 .computer-tree__row.is-drop-before .computer-tree__main {
