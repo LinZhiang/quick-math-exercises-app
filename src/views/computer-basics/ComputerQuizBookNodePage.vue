@@ -21,6 +21,7 @@ import {
 import {
   computerQuizKindLabel,
   sanitizeComputerQuizForDisplay,
+  computerQuizHtml,
   type ComputerQuizKind,
   type ComputerQuizQuestion,
 } from '@/utils/computer/computerHandoutQuiz'
@@ -448,7 +449,7 @@ watch(wenguAuthTick, () => {
           <div ref="detailBodyRef" class="cb-book__detail is-page">
             <p class="cb-book__kind">{{ computerQuizKindLabel(detailRow.kind) }}</p>
             <p class="cb-book__from">{{ rowPath(detailRow) }}</p>
-            <RichTextView :html="displayOf(detailRow).stem" />
+            <RichTextView :html="computerQuizHtml(displayOf(detailRow).stem)" />
             <ul v-if="detailRow.options.length" class="cb-book__opts">
               <li
                 v-for="(opt, i) in displayOf(detailRow).options"
@@ -463,7 +464,7 @@ watch(wenguAuthTick, () => {
             </el-button>
             <template v-if="answerOpen">
               <p v-if="!detailRow.options.length">答案：{{ displayOf(detailRow).correctText }}</p>
-              <RichTextView v-if="displayOf(detailRow).explanation" :html="displayOf(detailRow).explanation" />
+              <RichTextView v-if="displayOf(detailRow).explanation" :html="computerQuizHtml(displayOf(detailRow).explanation)" />
               <div class="cb-book__note">
                 <div class="cb-book__note-head">
                   <strong>备注</strong>
@@ -804,6 +805,7 @@ watch(wenguAuthTick, () => {
   border: 1px solid var(--app-border-soft);
   border-radius: 10px;
   background: #fff;
+  white-space: pre-wrap;
 }
 
 .cb-book__opts .is-ans {

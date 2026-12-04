@@ -7,6 +7,7 @@ import { rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
 import { peelExplanationFromOptions } from '@/utils/quiz/plainHandoutQuiz'
 import { quizStemTooCloseToSeen } from '@/utils/quiz/handoutQuizDiversity'
 import { stripLeadingAnswerEcho } from '@/utils/quiz/stripAnswerEcho'
+import { mcqOptionSurfaceLeakFailure } from '@/utils/chinese/chineseMcqAiFields'
 import {
   detectHandoutJsProbe,
   frontendQuizAskPattern,
@@ -449,7 +450,7 @@ type QuizHtmlRole = 'stem' | 'option' | 'answer' | 'explanation'
 function formatQuizAnswerHtml(text: string): string {
   const unwrapped = unwrapTrivialOptionFence(text)
   const src = unwrapQuizOptionToJs(unwrapped)
-  if (src && isJsOnlySnippet(unwrapped) && shouldPromoteJsToBlock(src)) {
+  if (src && src.includes('\n') && isJsOnlySnippet(unwrapped) && shouldPromoteJsToBlock(src)) {
     return highlightHandoutCodeHtml(`\`\`\`js\n${repairAndPrettyQuizJs(src)}\n\`\`\``)
   }
   const body = tidyJsFencesInMarkdown(repairSameLineFenceOpeners(normalizeJsMarkdownFences(unwrapped)), {
@@ -458,19 +459,46 @@ function formatQuizAnswerHtml(text: string): string {
   return highlightHandoutCodeHtml(markdownToDisplaySafeHtml(body))
 }
 
+/** 选项和题干里的标题、列表、比较号不要把题面撑变形。 */
+function tameQuizMarkdown(text: string, role: QuizHtmlRole): string {
+  const parts = String(text ?? '').split(/(```[\s\S]*?```)/g)
+  return parts
+    .map((part, index) => {
+      if (index % 2 === 1) return part
+      let s = part.replace(/</g, '%%LT%%').replace(/>/g, '%%GT%%')
+      s = s.replace(/^#{1,6}[ \t]+/gm, '')
+      s = s.replace(/^\s*([-*_])\1{2,}\s*$/gm, '')
+      if (role === 'option' || role === 'answer') {
+        s = s.replace(/^\s*[-*+]\s+/gm, '')
+        s = s.replace(/^\s*\d+\s*[.、．]\s+/gm, '')
+        s = s.replace(/^\s*>\s?/gm, '')
+      }
+      return s
+    })
+    .join('')
+}
+
+function restoreQuizHtml(html: string): string {
+  return String(html ?? '')
+    .replace(/%%LT%%/g, '&lt;')
+    .replace(/%%GT%%/g, '&gt;')
+    .replace(/\sstyle\s*=\s*(["'])[\s\S]*?\1/gi, '')
+}
+
 /** 测验题干/选项/解析：Markdown + 讲义同款 JS 代码块。 */
 export function formatFrontendQuizRichHtml(text: string, role: QuizHtmlRole = 'stem'): string {
   const t = polishFrontendQuizJargon(String(text ?? '').trim())
   if (!t) return ''
-  const prepared = repairUnmatchedInlineTicks(unwrapProseJsFences(t))
-  if (role === 'option' || role === 'answer') return formatQuizAnswerHtml(prepared)
+  const prepared = tameQuizMarkdown(repairUnmatchedInlineTicks(unwrapProseJsFences(t)), role)
+  const finish = (html: string) => restoreQuizHtml(html)
+  if (role === 'option' || role === 'answer') return finish(formatQuizAnswerHtml(prepared))
   if (isJsOnlySnippet(prepared) && !jsSourceLooksLikeProse(prepared)) {
     const src = unwrapQuizOptionToJs(prepared)
-    if (src) return highlightHandoutCodeHtml(`\`\`\`js\n${repairAndPrettyQuizJs(src)}\n\`\`\``)
+    if (src) return finish(highlightHandoutCodeHtml(`\`\`\`js\n${repairAndPrettyQuizJs(src)}\n\`\`\``))
   }
   const hasFence = /```/.test(prepared)
   if (!hasFence && (/^</.test(prepared) || /<(p|pre|code|div|br|span)\b/i.test(prepared))) {
-    return highlightHandoutCodeHtml(decoratePlainJsSnippets(prepared))
+    return finish(highlightHandoutCodeHtml(decoratePlainJsSnippets(prepared)))
   }
   let body = tidyJsFencesInMarkdown(repairSameLineFenceOpeners(normalizeJsMarkdownFences(prepared)), {
     prettyQuiz: true,
@@ -481,7 +509,7 @@ export function formatFrontendQuizRichHtml(text: string, role: QuizHtmlRole = 's
   const withCode = decoratePlainJsSnippets(promoteBareJsFences(body))
     .replace(/(?<![`\w])(Number\.(?:MIN|MAX)_(?:SAFE_)?VALUE)(?![`\w])/g, '`$1`')
     .replace(/(?<![`\w])0[xX]\s*[\/／]\s*0[xX](?![`\w])/g, '`0x`/`0X`')
-  return highlightHandoutCodeHtml(markdownToDisplaySafeHtml(withCode))
+  return finish(highlightHandoutCodeHtml(markdownToDisplaySafeHtml(withCode)))
 }
 
 function mergeGlossIntoExplanation(explanation: string, glosses: string[]): string {
@@ -988,6 +1016,9 @@ export function parseFrontendQuizAiItem(
   }
   if (correctIndex < 0) correctIndex = reconcileByExplanation(options, correctIndex, explanation)
   if (correctIndex < 0 || correctIndex >= options.length) return null
+  if (kind === 'choice' && (options.length !== 4 || mcqOptionSurfaceLeakFailure(options, correctIndex))) {
+    return null
+  }
 
   const correctText = options[correctIndex] ?? ''
   if (!correctText) return null

@@ -622,6 +622,26 @@ const quizAskQuestion = computed((): FrontendAskQuestionContext | null => {
   margin: 0;
 }
 
+.cb-quiz__opt :deep(.rich-text-view) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cb-quiz__stem :deep(h1),
+.cb-quiz__stem :deep(h2),
+.cb-quiz__stem :deep(h3),
+.cb-quiz__opt :deep(h1),
+.cb-quiz__opt :deep(h2),
+.cb-quiz__opt :deep(h3),
+.cb-quiz__reveal :deep(h1),
+.cb-quiz__reveal :deep(h2),
+.cb-quiz__reveal :deep(h3) {
+  margin: 0 0 0.35em;
+  font-size: 1em;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
 .cb-quiz__opt :deep(code:not(pre code)) {
   font: inherit;
   color: inherit;
@@ -655,7 +675,7 @@ const quizAskQuestion = computed((): FrontendAskQuestionContext | null => {
   cursor: pointer;
   min-width: 0;
   max-width: 100%;
-  overflow-x: auto;
+  overflow-x: hidden;
 }
 
 .cb-quiz__opt :deep(.md-table-scroll) {

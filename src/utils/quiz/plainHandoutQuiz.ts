@@ -13,6 +13,23 @@ function clean(s: string): string {
   return String(s || '').replace(/\s+/g, ' ').trim()
 }
 
+function tidyBlock(s: string): string {
+  return String(s || '')
+    .replace(/\r/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function isFenceLine(line: string): boolean {
+  return /^```/.test(line.trim())
+}
+
+function appendKeptLine(base: string, line: string): string {
+  if (!base) return line.replace(/\s+$/, '')
+  return `${base}\n${line.replace(/\s+$/, '')}`
+}
+
 function sectionKind(line: string): 'choice' | 'judge' | null {
   if (/判断/.test(line)) return 'judge'
   if (/选择/.test(line)) return 'choice'
@@ -33,14 +50,20 @@ function splitQuestionBlocks(text: string): { kind: 'choice' | 'judge'; body: st
     if (body) out.push({ kind, body })
     buf = []
   }
+  let inFence = false
   for (const line of lines) {
+    if (isFenceLine(line)) {
+      inFence = !inFence
+      if (buf.length) buf.push(line)
+      continue
+    }
     const heading = line.trim()
-    if (/^[一二三四五六七八九十]+、/.test(heading)) {
+    if (!inFence && /^[一二三四五六七八九十]+、/.test(heading)) {
       flush()
       kind = sectionKind(heading) ?? kind
       continue
     }
-    if (isQuestionStart(line)) {
+    if (!inFence && isQuestionStart(line)) {
       flush()
       buf = [line]
       continue
@@ -52,7 +75,7 @@ function splitQuestionBlocks(text: string): { kind: 'choice' | 'judge'; body: st
 }
 
 function takeAnswer(body: string): { answer: string; rest: string } {
-  const m = body.match(/(?:【\s*答案\s*】|答案)\s*[:：]?\s*([^\n]+)/)
+  const m = body.match(/(?:^|\n)\s*(?:【\s*答案\s*】|答案)\s*[:：]?\s*([^\n]+)/)
   if (!m || m.index == null) return { answer: '', rest: body }
   const answer = clean(m[1] || '')
   const rest = `${body.slice(0, m.index)}\n${body.slice(m.index + m[0].length)}`
@@ -78,7 +101,7 @@ function takeExplanation(body: string): { explanation: string; rest: string } {
   const cut = explanationCut(body)
   if (!cut) return { explanation: '', rest: body }
   return {
-    explanation: clean(body.slice(cut.index + cut.length)),
+    explanation: tidyBlock(body.slice(cut.index + cut.length)),
     rest: body.slice(0, cut.index),
   }
 }
@@ -132,7 +155,21 @@ function takeOptions(body: string): { options: string[]; stem: string; explanati
   const explanationLines: string[] = []
   let inOption = false
   let inExplanation = false
+  let inFence = false
   for (const line of lines) {
+    if (isFenceLine(line)) {
+      inFence = !inFence
+      if (inExplanation) explanationLines.push(line)
+      else if (inOption && options.length) options[options.length - 1] = appendKeptLine(options[options.length - 1] ?? '', line)
+      else stemLines.push(line)
+      continue
+    }
+    if (inFence) {
+      if (inExplanation) explanationLines.push(line)
+      else if (inOption && options.length) options[options.length - 1] = appendKeptLine(options[options.length - 1] ?? '', line)
+      else stemLines.push(line)
+      continue
+    }
     if (isExplanationLine(line)) {
       inOption = false
       inExplanation = true
@@ -147,7 +184,7 @@ function takeOptions(body: string): { options: string[]; stem: string; explanati
     const hit = line.match(/^\s*([A-Da-d])[\.、．\)]\s*(.*)$/)
     if (hit && options.length < 4) {
       inOption = true
-      options.push(clean(hit[2] || ''))
+      options.push((hit[2] || '').trim())
       continue
     }
     if (hit && options.length >= 4) {
@@ -168,7 +205,8 @@ function takeOptions(body: string): { options: string[]; stem: string; explanati
       continue
     }
     if (inOption && options.length && prose && !isQuestionStart(line)) {
-      options[options.length - 1] = clean(`${options[options.length - 1]} ${line}`)
+      const prev = options[options.length - 1] ?? ''
+      options[options.length - 1] = prev.includes('\n') || /^```/.test(prev) ? appendKeptLine(prev, line) : clean(`${prev} ${line}`)
       continue
     }
     if (!inOption) stemLines.push(line)

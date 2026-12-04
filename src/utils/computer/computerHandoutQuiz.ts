@@ -2,6 +2,7 @@ import { rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
 import { peelExplanationFromOptions } from '@/utils/quiz/plainHandoutQuiz'
 import { quizStemTooCloseToSeen } from '@/utils/quiz/handoutQuizDiversity'
 import { stripLeadingAnswerEcho } from '@/utils/quiz/stripAnswerEcho'
+import { mcqOptionSurfaceLeakFailure } from '@/utils/chinese/chineseMcqAiFields'
 
 export type ComputerQuizKind = 'choice' | 'judge' | 'calc' | 'short'
 
@@ -194,6 +195,16 @@ export function sanitizeComputerQuizForDisplay(q: {
     correctText: harvested.texts[2] ?? '',
     explanation: stripLeadingAnswerEcho(mergeGlossIntoExplanation(q.explanation, harvested.glosses), harvested.texts[2] ?? ''),
   }
+}
+
+/** 题面里的比较号、标签按字面显示，换行保留。 */
+export function computerQuizHtml(text: string): string {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\n/g, '<br>')
+}
 }
 
 export function extractComputerQuizSources(material: string): { id: string; label: string }[] {
@@ -469,6 +480,9 @@ export function parseComputerQuizAiItem(
   // 选择题不用 A/B/C/D 下标：模型常把错误项放第一位却写 correct:"A"
   correctIndex = reconcileByExplanation(options, correctIndex, explanation)
   if (correctIndex < 0 || correctIndex >= options.length) return null
+  if (kind === 'choice' && (options.length !== 4 || mcqOptionSurfaceLeakFailure(options, correctIndex))) {
+    return null
+  }
 
   const correctText = options[correctIndex] ?? ''
   if (!correctText) return null

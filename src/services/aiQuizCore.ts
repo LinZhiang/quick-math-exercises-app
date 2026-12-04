@@ -139,10 +139,32 @@ const HANDOUT_QUIZ_SPEED_HINT =
   '每题解析要写得详细、好懂：先用一句白话说出结论，再说明正确项为什么对，并点出其余选项分别错在哪里；必要时加一个很小的例子。不要只写「因为定义如此」。整份试卷一次写完，按普通试卷排：1. 题干，然后 A. B. C. D. 各占一行，每行只写选项本身。接着单独一行【答案】，再单独一行「解析：」。解析不要写进 A/B/C/D，也不要接在最后一个选项后面。'
 const HANDOUT_QUIZ_CONSISTENCY_HINT =
   '标答和解析必须同一结论：解析写「正确答案是X」则 correct 必须是 X，禁止解析否定标答。判断题不要把「继承后直接拥有全部属性/方法」这类过绝对句子标成正确。代码块必须完整可运行：调用要写出括号和参数，禁止只写 history.pushState、location.href 这种残缺 API 名。题干说「执行下列代码」却没有完整语句的，这题作废重出。JS 按教程体例：一条语句一行，写完再换行；禁止把赋值拆成 href 一行、= 一行，也禁止把多条语句挤成一行。'
-const HANDOUT_QUIZ_DISTRACTOR_HINT =
-  '【干扰项要更难排除】三个错项都要像正确答案，只有抠住易混点才能排掉，不能送分。每题至少用两种错法：①讲义里相邻概念对调（如 let/const、==/===、call/apply）；②只改一个关键条件，其余和正确项一样；③前半句对、后半句偷换对象或范围；④代码题用少算一步、类型转换走错、下标取错、把报错当成正常输出。错项仍扣住讲义里的易混点，不要拿讲义完全没出现的无关概念凑数。禁止无关废话，禁止用「全部/绝对/一定不」堆一眼假的项，禁止正确项独最长或独带例子。四项句式和字数接近。解析要点出每个错项具体错在哪一个条件。'
+const HANDOUT_QUIZ_DISTRACTOR_HINT = [
+  '【干扰项·系统会拒收】选择题必须正好 4 个选项。正确项不得是最长的一项，也不得标点更多。四项字数差控制在 2 个字以内；至少有一个错项和正确项一样长，或比正确项更长。',
+  '错项要半对：只改一个关键条件，或前半句对、后半句偷换对象/范围，或把讲义里相邻概念对调。代码题的错项用同等长度的误算（少算一步、类型转换走错、下标取错、报错类型写错），不要用很短的 null/undefined 去配一条很长的正确输出。',
+  '禁止正确项独带逗号、顿号、例子或代码。禁止用「全部/绝对/一定不」堆一眼假的短项。不要写 HTML 标签，不要用 # 标题、- 列表、--- 分隔线。解析要点出每个错项错在哪一个条件。',
+].join('')
 
-/** 讲义已经在本地读完。这里只打一次模型，等整段试卷回来再整理。 */
+function countsByKind<T extends { kind: string }>(items: T[]): HandoutQuizKindCounts {
+  const got: HandoutQuizKindCounts = { choice: 0, judge: 0, calc: 0, short: 0 }
+  for (const item of items) {
+    if (item.kind === 'choice' || item.kind === 'judge' || item.kind === 'calc' || item.kind === 'short') {
+      got[item.kind] += 1
+    }
+  }
+  return got
+}
+
+function remainingHandoutCounts(target: HandoutQuizKindCounts, have: HandoutQuizKindCounts): HandoutQuizKindCounts {
+  return {
+    choice: Math.max(0, target.choice - have.choice),
+    judge: Math.max(0, target.judge - have.judge),
+    calc: Math.max(0, target.calc - have.calc),
+    short: Math.max(0, target.short - have.short),
+  }
+}
+
+/** 讲义已经在本地读完。不合格的选择题会丢掉，缺了再补一轮。 */
 async function collectHandoutQuizRounds<T extends { kind: string }>(input: {
   total: number
   counts: HandoutQuizKindCounts
@@ -151,10 +173,20 @@ async function collectHandoutQuizRounds<T extends { kind: string }>(input: {
   absorb: (have: T[], extra: T[]) => T[]
 }): Promise<T[]> {
   input.onProgress?.(`讲义已读完，正在出 ${input.total} 道题…`)
-  const items = await input.ask(input.counts, '每题换一个专节或易混点，禁止同一问法只改几个字。', [])
-  const out = takeUpToCounts(input.absorb([], items), input.counts)
-  if (!out.length) throw new Error('这次没有整理出可用的题目，请再生成一次')
-  return out
+  let have: T[] = []
+  let hint = '每题换一个专节或易混点，禁止同一问法只改几个字。'
+  for (let round = 0; round < 2; round += 1) {
+    const need = round === 0 ? input.counts : remainingHandoutCounts(input.counts, countsByKind(have))
+    if (totalHandoutQuizCounts(need) <= 0) break
+    if (round > 0) {
+      input.onProgress?.('有题目因选项长短不合格被丢掉，正在补出…')
+      hint = '补出被丢掉的题。四个选项字数必须接近，正确项不得独最长，也不得标点独多。错项写成和正确项一样长的半对说法。不要再出已经出现过的题干。'
+    }
+    const items = await input.ask(need, hint, have)
+    have = takeUpToCounts(input.absorb(have, items), input.counts)
+  }
+  if (!have.length) throw new Error('这次没有整理出可用的题目，请再生成一次')
+  return have
 }
 
 async function mapPool<T, R>(

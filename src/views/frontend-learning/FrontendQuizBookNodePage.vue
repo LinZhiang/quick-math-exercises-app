@@ -808,6 +808,24 @@ watch(wenguAuthTick, () => {
   background: #fff;
 }
 
+.cb-book__opts :deep(.rich-text-view),
+.cb-book__detail :deep(.rich-text-view) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cb-book__opts :deep(h1),
+.cb-book__opts :deep(h2),
+.cb-book__opts :deep(h3),
+.cb-book__detail :deep(h1),
+.cb-book__detail :deep(h2),
+.cb-book__detail :deep(h3) {
+  margin: 0 0 0.35em;
+  font-size: 1em;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
 .cb-book__opts :deep(p) {
   margin: 0;
 }

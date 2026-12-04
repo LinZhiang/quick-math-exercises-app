@@ -13,7 +13,7 @@ import {
   isComputerQuizFavorite,
   toggleComputerQuizFavorite,
 } from '@/utils/computer/computerHandoutQuizStorage'
-import { sanitizeComputerQuizForDisplay, COMPUTER_QUIZ_KIND_MAX, type ComputerQuizQuestion } from '@/utils/computer/computerHandoutQuiz'
+import { sanitizeComputerQuizForDisplay, computerQuizHtml, COMPUTER_QUIZ_KIND_MAX, type ComputerQuizQuestion } from '@/utils/computer/computerHandoutQuiz'
 import type { ComputerHandoutItem } from '@/utils/computer/computerBasics'
 import { wenguAuthTick } from '@/utils/computer/wenguAuthStore'
 import RichTextView from '@/components/RichTextView.vue'
@@ -108,7 +108,15 @@ const lastResult = computed(() => {
 const displayQ = computed(() => {
   const q = test.currentQuestion
   if (!q) return null
-  return { ...q, ...sanitizeComputerQuizForDisplay(q) }
+  const clean = sanitizeComputerQuizForDisplay(q)
+  return {
+    ...q,
+    ...clean,
+    stem: computerQuizHtml(clean.stem),
+    options: clean.options.map((opt) => computerQuizHtml(opt)),
+    correctText: computerQuizHtml(clean.correctText),
+    explanation: computerQuizHtml(clean.explanation),
+  }
 })
 
 const editingExplanation = ref(false)
@@ -619,6 +627,14 @@ const quizAskQuestion = computed((): ComputerAskQuestionContext | null => {
   background: #fff;
   font: inherit;
   cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.cb-quiz__opt :deep(.rich-text-view) {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .cb-quiz__opt-letter {
