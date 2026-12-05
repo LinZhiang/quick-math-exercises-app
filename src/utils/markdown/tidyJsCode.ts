@@ -551,7 +551,7 @@ function formatQuizJsTextbook(src: string): string {
       i += 1
       while (i < n && /[ \t]/.test(s[i]!)) i += 1
       if (i < n && s[i] !== ';' && s[i] !== ')' && s[i] !== ',' && s[i] !== '}') {
-        if (/^(else|catch|finally)\b/.test(s.slice(i))) out += ' '
+        if (/^(else|catch|finally|from)\b/.test(s.slice(i))) out += ' '
         else nl()
       }
       continue
@@ -588,8 +588,9 @@ function insertTextbookBlankLines(code: string): string {
     if (!t || !next) continue
     const indent = line.match(/^[ \t]*/)?.[0].length ?? 0
     if (indent !== 0) continue
+    if (statementStillOpen(t)) continue
     const endedBlock = t === '}' || t === '};' || /^\}\s*\)\s*\(\s*\)\s*;?$/.test(t)
-    const nextDecl = /^(function|class|var|let|const)\b/.test(next)
+    const nextDecl = /^(function|class|var|let|const|import)\b/.test(next)
     const nextComment = next.startsWith('//')
     const nextCtrl = /^(else|catch|finally|while)\b/.test(next)
     if (endedBlock && (nextDecl || nextComment || (!nextCtrl && next !== '}'))) {
@@ -614,13 +615,68 @@ export function repairTruncatedQuizJs(code: string): string {
   return s
 }
 
+function statementStillOpen(line: string): boolean {
+  const t = line.trim()
+  if (!t) return false
+  const last = t[t.length - 1] ?? ''
+  if ('{[,(=+-*%&|?:/'.includes(last)) return true
+  let braces = 0
+  let parens = 0
+  let brackets = 0
+  let str: string | null = null
+  for (let i = 0; i < t.length; i += 1) {
+    const ch = t[i]!
+    if (str) {
+      if (ch === '\\') {
+        i += 1
+        continue
+      }
+      if (ch === str) str = null
+      continue
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      str = ch
+      continue
+    }
+    if (ch === '{') braces += 1
+    else if (ch === '}') braces -= 1
+    else if (ch === '(') parens += 1
+    else if (ch === ')') parens -= 1
+    else if (ch === '[') brackets += 1
+    else if (ch === ']') brackets -= 1
+  }
+  return braces > 0 || parens > 0 || brackets > 0
+}
+
+/** 收拢被排版拆开的 import，并去掉花括号内侧多余空行。 */
+export function tidyQuizCodeLayout(code: string): string {
+  let s = String(code ?? '').replace(/\r\n/g, '\n')
+  s = s.replace(/\}\s*\n+\s*(from\b)/g, '} $1')
+  s = s.replace(/\{\n(?:[ \t]*\n)+/g, '{\n')
+  s = s.replace(/\n(?:[ \t]*\n)+([ \t]*[}\)])/g, '\n$1')
+  s = s.replace(/import\s*\{([^{}]+)\}\s*from\s*(['"][^'"]+['"])/g, (_all, inner: string, mod: string) => {
+    const names = String(inner)
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    if (!names.length) return _all
+    if (names.length === 1) return `import { ${names[0]} } from ${mod}`
+    return `import {\n${names.map((name) => `  ${name}`).join(',\n')}\n} from ${mod}`
+  })
+  s = s.replace(/\b([A-Za-z_$][\w$]*)[ \t]+\(/g, (all, name: string) => {
+    if (/^(if|for|while|switch|catch|function|return|throw|typeof|await|new|import)$/.test(name)) return all
+    return `${name}(`
+  })
+  return s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
 /** 测验代码块：补全残缺 IIFE/花括号，并按教程体例排版（一句一行、2 空格、逻辑段空行）。 */
 export function repairAndPrettyQuizJs(code: string, opts?: { expand?: boolean }): string {
   const stripped = stripJsLangPrefix(code)
   const repaired = repairTruncatedQuizJs(stripped)
   const joined = joinContinuedJsLines(repaired)
   const laid = formatQuizJsTextbook(joined)
-  return tidyJsFenceBody(insertTextbookBlankLines(layoutJsStructures(laid)), opts)
+  return tidyQuizCodeLayout(tidyJsFenceBody(insertTextbookBlankLines(layoutJsStructures(laid)), opts))
 }
 
 export function jsSourceUnbalanced(code: string): boolean {

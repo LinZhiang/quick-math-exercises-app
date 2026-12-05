@@ -187,6 +187,90 @@ function looksLikeErrorClaim(claim: string): boolean {
   return /报错|异常|error|typeerror|referenceerror|cannotread|无法读取|不能读取|会抛/.test(c)
 }
 
+function claimsCodeThrows(opt: string): boolean {
+  const t = String(opt ?? '')
+  if (/不会抛|不报错|不会报错|不会出错|并不报错/.test(t)) return false
+  return /抛出|报错|类型错误|TypeError|ReferenceError|SyntaxError|不能重新赋值|不允许重新赋值|无法执行|不能执行|赋值给常量/.test(
+    t,
+  )
+}
+
+/** const / let 绑定之后又写了 `name =`，运行时会抛类型错误。 */
+export function constReassignmentNames(js: string): string[] {
+  const body = stripJsStringsAndComments(js)
+  const names = [...body.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\b/g)].map((m) => m[1] || '')
+  const bad: string[] = []
+  for (const name of names) {
+    if (!name || bad.includes(name)) continue
+    const withoutDecl = body.replace(new RegExp(`\\bconst\\s+${name}\\s*=`), 'const __d =')
+    if (new RegExp(`(^|[^\\w.$])${name}\\s*=(?!=)`).test(withoutDecl)) bad.push(name)
+  }
+  return bad
+}
+
+/** 去掉 import，补上 reactive/ref 这类最小替身，才能把题干代码真正跑一遍。 */
+export function stubHandoutImports(js: string): string {
+  const names = new Set<string>()
+  const body = String(js ?? '').replace(
+    /^\s*import\s+([\s\S]*?)\s+from\s+['"][^'"]+['"]\s*;?\s*$/gm,
+    (_all, clause: string) => {
+      const brace = String(clause).match(/\{([\s\S]*?)\}/)
+      if (brace) {
+        for (const part of brace[1].split(',')) {
+          const name = part.trim().split(/\s+as\s+/i).pop()?.trim() || ''
+          if (/^[A-Za-z_$][\w$]*$/.test(name)) names.add(name)
+        }
+      }
+      const def = String(clause)
+        .replace(/\{[\s\S]*\}/, '')
+        .split(',')[0]
+        ?.trim()
+      if (def && /^[A-Za-z_$][\w$]*$/.test(def)) names.add(def)
+      return ''
+    },
+  )
+  const stubs = [...names].map((name) => {
+    if (name === 'reactive' || name === 'readonly' || name === 'shallowReactive') {
+      return `function ${name}(v) { return v && typeof v === 'object' ? v : { value: v } }`
+    }
+    if (name === 'ref' || name === 'shallowRef' || name === 'toRef') {
+      return `function ${name}(v) { return { value: v } }`
+    }
+    if (name === 'computed') {
+      return `function ${name}(fn) { return { get value() { return typeof fn === 'function' ? fn() : fn } } }`
+    }
+    return `function ${name}() { return undefined }`
+  })
+  return `${stubs.join('\n')}\n${body}`.trim()
+}
+
+/**
+ * 标答和代码的真实结果相反时整题作废。
+ * 典型：const 再赋值会抛 TypeError，却把「赋值成功、响应式断开」标成正确。
+ */
+export function quizMarkedAnswerContradictsCode(input: {
+  js: string
+  correctText: string
+  options?: string[]
+}): boolean {
+  const js = String(input.js || '').trim()
+  const correct = String(input.correctText || '')
+  if (!js || !correct) return false
+  const options = input.options ?? []
+  if (constReassignmentNames(js).length && !claimsCodeThrows(correct)) return true
+  const runnable = stubHandoutImports(js)
+  if (isUnsafeHandoutJs(runnable)) return false
+  const run = runHandoutQuizJs(runnable, /console\.log/.test(js) ? 'logs' : null)
+  if (run.status === 'skip') return false
+  if (run.status === 'throw') {
+    if (claimsCodeThrows(correct)) return false
+    if (options.some((opt) => opt !== correct && claimsCodeThrows(opt))) return true
+    return /被替换|赋值成功|变成普通|不会触发|仍然是|自动包裹|拦截并忽略/.test(correct)
+  }
+  if (claimsCodeThrows(correct) && options.some((opt) => opt !== correct && !claimsCodeThrows(opt))) return true
+  return false
+}
+
 export function handoutJsAnswerMatches(
   claim: string,
   run: HandoutJsRun,

@@ -179,8 +179,8 @@ async function collectHandoutQuizRounds<T extends { kind: string }>(input: {
     const need = round === 0 ? input.counts : remainingHandoutCounts(input.counts, countsByKind(have))
     if (totalHandoutQuizCounts(need) <= 0) break
     if (round > 0) {
-      input.onProgress?.('有题目因选项长短不合格被丢掉，正在补出…')
-      hint = '补出被丢掉的题。四个选项字数必须接近，正确项不得独最长，也不得标点独多。错项写成和正确项一样长的半对说法。不要再出已经出现过的题干。'
+      input.onProgress?.('有题目和代码的真实结果不一致，或选项不合格，正在补出…')
+      hint = '补出被丢掉的题。代码题先按真实运行核对：const/let 再赋值会抛 TypeError，不能把这种代码标成「赋值成功」或「变成普通对象」。import { 名称 } from "模块" 写在一行，不要把 from 拆开，花括号里不要空一行。四个选项字数必须接近，正确项不得独最长。不要再出已经出现过的题干。'
     }
     const items = await input.ask(need, hint, have)
     have = takeUpToCounts(input.absorb(have, items), input.counts)
@@ -446,7 +446,8 @@ export async function requestFrontendHandoutQuiz(input: {
     HANDOUT_QUIZ_CONSISTENCY_HINT,
     '按给出的专节方向出题，每题换一个知识点。内容以讲义为准。',
     '禁止 falsy/truthy，写成假值/真值或具体值。完整代码用 ```js 代码块；短关键字用行内反引号。',
-    '问运行结果时，stem 里必须有 ```js 代码块，函数定义、变量和要执行的语句都写在这个代码块里。不能只留「执行下列代码」和 `[...g()]` 这种调用却不写出 g 的定义。缺了可运行代码的题作废重出。解析用中文，不要把整段解析放进代码块。',
+    '问运行结果或「下列说法正确」时，先在心里把代码跑一遍再标答案。const/let 声明的变量不能再整体赋值，会抛 TypeError；不能把这种代码标成赋值成功。stem 里的 ```js 必须带上函数定义和要执行的语句。',
+    '代码要好读：一条语句一行，import { 名称 } from "模块" 保持在完整的一行或「} from」同一行，对象花括号里不要空行。解析用中文，不要把整段解析放进代码块。',
   ].join('\n')
   const user = [
     `讲义标题：${input.title}`,

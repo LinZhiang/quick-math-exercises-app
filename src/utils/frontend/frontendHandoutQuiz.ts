@@ -12,6 +12,7 @@ import {
   detectHandoutJsProbe,
   frontendQuizAskPattern,
   handoutJsAnswerMatches,
+  quizMarkedAnswerContradictsCode,
   runHandoutQuizJs,
   skeletonizeHandoutJs,
 } from '@/utils/quiz/handoutJsQuizRuntime'
@@ -827,6 +828,7 @@ export function frontendQuizItemUnrigorous(input: {
   if (stemAsksForCodeSample(stem) && !quizStemHasVisibleProgram(stem)) return true
   if (!js.trim()) return false
   if (looksTruncatedJs(js)) return true
+  if (quizMarkedAnswerContradictsCode({ js, correctText: correct, options: input.options })) return true
   const runtime = isRuntimeOutputQuestion(stem, js)
   if (runtime && emptyErrorMessageInJs(js) && !isEmptyStringAnswer(correct)) return true
   if (runtime) {
