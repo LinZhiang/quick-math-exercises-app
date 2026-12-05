@@ -17,8 +17,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'update:modelValue', value: boolean)
-  (e: 'confirm', paths: string[])
+  (e: 'update:modelValue', value: boolean): void
+  (e: 'confirm', paths: string[]): void
 }>()
 
 const treeRef = ref<{

@@ -383,7 +383,7 @@ async function downloadDocx() {
               v-if="canManageRow(row)"
               trigger="click"
               teleported
-              @command="(cmd) => onRowCommand(cmd, row)"
+              @command="onRowCommand($event, row)"
             >
               <button type="button" class="cb-book-tree__more" aria-label="分类操作" @click.stop>
                 <el-icon :size="16"><MoreFilled /></el-icon>

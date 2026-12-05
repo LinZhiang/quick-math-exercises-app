@@ -205,7 +205,6 @@ export function computerQuizHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/\n/g, '<br>')
 }
-}
 
 export function extractComputerQuizSources(material: string): { id: string; label: string }[] {
   const out: { id: string; label: string }[] = []
