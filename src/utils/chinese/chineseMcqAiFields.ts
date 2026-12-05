@@ -248,6 +248,81 @@ export function mcqOptionSurfaceLeakFailure(
   return null
 }
 
+/**
+ * 正确项在四个选项里的长短档：0 最短，1 偏短，2 偏长，3 最长。
+ * 并列时按「有几项比它短」计算，不把最长档一律判错。
+ */
+export function handoutCorrectLengthRank(options: string[], correctIndex: number): number {
+  const lengths = options.map(mcqOptionVisibleLength)
+  const cLen = lengths[correctIndex] ?? 0
+  const shorter = lengths.filter((n, i) => i !== correctIndex && n < cLen).length
+  return Math.max(0, Math.min(3, shorter))
+}
+
+/** 某一档已经达到整套选择题的配额，后面的同档题先放下，让四档次数接近。 */
+export function handoutLengthRankSaturated(ranks: number[], rank: number, choiceTarget: number): boolean {
+  if (choiceTarget <= 1 || rank < 0 || rank > 3) return false
+  const counts = [0, 0, 0, 0]
+  for (const item of ranks) {
+    if (item >= 0 && item <= 3) counts[item] += 1
+  }
+  const cap = Math.max(1, Math.ceil(choiceTarget / 4))
+  return counts[rank] >= cap
+}
+
+export function handoutLengthRankHint(
+  questions: { kind: string; options: string[]; correctIndex: number }[],
+  choiceTarget: number,
+): string {
+  const ranks = questions
+    .filter((q) => q.kind === 'choice' && q.options.length === 4)
+    .map((q) => handoutCorrectLengthRank(q.options, q.correctIndex))
+  if (!ranks.length) {
+    return '四个选项可以长短不一。整套题里正确项落在最短、偏短、偏长、最长的次数要接近。'
+  }
+  const names = ['最短', '偏短', '偏长', '最长']
+  const counts = [0, 0, 0, 0]
+  for (const rank of ranks) counts[rank] += 1
+  const cap = Math.max(1, Math.ceil(Math.max(choiceTarget, ranks.length) / 4))
+  const full = names.filter((_, i) => counts[i] >= cap)
+  const need = names.filter((_, i) => counts[i] < cap)
+  if (!full.length || !need.length) return ''
+  return `正确项长度已经够了的档：${full.join('、')}。后面请把正确项写成：${need.join('、')}。四档次数要接近。`
+}
+
+/**
+ * 讲义测验：单题只丢掉正确项比其余三项都长出或短出一大截的情况。
+ * 最长项可以是正确项。标点仍不能只有正确项更多。
+ */
+export function handoutChoiceLengthBiasFailure(
+  options: string[],
+  correctIndex: number,
+): string | null {
+  if (!Array.isArray(options) || options.length !== 4) return '结构不完整'
+  if (correctIndex < 0 || correctIndex > 3) return 'correctIndex 非法'
+  const lengths = options.map(mcqOptionVisibleLength)
+  const puncts = options.map(mcqOptionPunctCount)
+  const cLen = lengths[correctIndex]!
+  const cPunct = puncts[correctIndex]!
+  const otherLens = lengths.filter((_, i) => i !== correctIndex)
+  const otherPuncts = puncts.filter((_, i) => i !== correctIndex)
+  const maxOtherLen = Math.max(...otherLens)
+  const minOtherLen = Math.min(...otherLens)
+  const maxOtherPunct = Math.max(...otherPuncts)
+  const minOtherPunct = Math.min(...otherPuncts)
+  if (cLen > maxOtherLen && cLen - maxOtherLen >= 8) return '正确项比其余项长出一截'
+  if (cLen < minOtherLen && minOtherLen - cLen >= 8) return '正确项比其余项短出一截'
+  if (cPunct > maxOtherPunct) return '正确项标点多于其它项，可凭标点蒙对'
+  const heavy = (s: string) => /[，,；;、]/.test(s)
+  const correctHeavy = heavy(options[correctIndex]!)
+  const othersHeavyCount = options.filter((_, i) => i !== correctIndex && heavy(options[i]!)).length
+  if (correctHeavy && othersHeavyCount === 0) return '仅正确项含逗号/顿号/分号，可凭标点蒙对'
+  if (cPunct >= 1 && maxOtherPunct === 0 && minOtherPunct === 0 && cLen >= 4) {
+    return '仅正确项含标点，可凭标点蒙对'
+  }
+  return null
+}
+
 export const CHINESE_MCQ_SURFACE_PARITY_RULES = `
 【选项表面齐整·防蒙对·严重·系统会拒收】
 - **禁止正确项独最长**（哪怕只多 1 字也不行）；至少让某一干扰项与正确项同长，或让干扰项更长。

@@ -4,7 +4,12 @@
  */
 import { normalizeQuizAvoidText } from '@/utils/quiz/handoutJsQuizRuntime'
 import { quizNearKey, splitHandoutQuizAvoid } from '@/utils/quiz/handoutQuizDiversity'
-import { CHINESE_MCQ_CORRECTNESS_RULES } from '@/utils/chinese/chineseMcqAiFields'
+import {
+  CHINESE_MCQ_CORRECTNESS_RULES,
+  handoutCorrectLengthRank,
+  handoutLengthRankHint,
+  handoutLengthRankSaturated,
+} from '@/utils/chinese/chineseMcqAiFields'
 import { hasStoredDeepSeekApiKey } from '@/utils/app/deepseekApiKeyStore'
 import {
   isWenguApiReadyForCurrentUser,
@@ -58,6 +63,18 @@ function takeUpToCounts<T extends { kind: string }>(
     out.push(q)
   }
   return out
+}
+
+function choiceLengthRankAllowed(
+  have: { kind: string; options: string[]; correctIndex: number }[],
+  q: { kind: string; options: string[]; correctIndex: number },
+  choiceTarget: number,
+): boolean {
+  if (q.kind !== 'choice' || q.options.length !== 4) return true
+  const ranks = have
+    .filter((item) => item.kind === 'choice' && item.options.length === 4)
+    .map((item) => handoutCorrectLengthRank(item.options, item.correctIndex))
+  return !handoutLengthRankSaturated(ranks, handoutCorrectLengthRank(q.options, q.correctIndex), choiceTarget)
 }
 
 const HANDOUT_QUIZ_TIMEOUT_MS = 360_000
@@ -140,9 +157,9 @@ const HANDOUT_QUIZ_SPEED_HINT =
 const HANDOUT_QUIZ_CONSISTENCY_HINT =
   '标答和解析必须同一结论：解析写「正确答案是X」则 correct 必须是 X，禁止解析否定标答。判断题不要把「继承后直接拥有全部属性/方法」这类过绝对句子标成正确。代码块必须完整可运行：调用要写出括号和参数，禁止只写 history.pushState、location.href 这种残缺 API 名。题干说「执行下列代码」却没有完整语句的，这题作废重出。JS 按教程体例：一条语句一行，写完再换行；禁止把赋值拆成 href 一行、= 一行，也禁止把多条语句挤成一行。'
 const HANDOUT_QUIZ_DISTRACTOR_HINT = [
-  '【干扰项·系统会拒收】选择题必须正好 4 个选项。正确项不得是最长的一项，也不得标点更多。四项字数差控制在 2 个字以内；至少有一个错项和正确项一样长，或比正确项更长。',
-  '错项要半对：只改一个关键条件，或前半句对、后半句偷换对象/范围，或把讲义里相邻概念对调。代码题的错项用同等长度的误算（少算一步、类型转换走错、下标取错、报错类型写错），不要用很短的 null/undefined 去配一条很长的正确输出。',
-  '禁止正确项独带逗号、顿号、例子或代码。禁止用「全部/绝对/一定不」堆一眼假的短项。不要写 HTML 标签，不要用 # 标题、- 列表、--- 分隔线。解析要点出每个错项错在哪一个条件。',
+  '【干扰项·系统会拒收】选择题必须正好 4 个选项。四个选项可以长短不一，但整套题里正确项是最短、偏短、偏长、最长的次数要接近，不要集中在最长，也不要集中在最短。',
+  '单题里正确项不要比另外三项都长出或短出大约 8 个字以上。错项要半对：只改一个关键条件，或前半句对、后半句偷换对象。代码题的错项用同等信息量的误算（少算一步、类型转换走错、下标取错）。',
+  '禁止正确项标点更多，禁止只有正确项带逗号、顿号或例子。禁止用「全部/绝对/一定不」堆一眼假的短项。不要写 HTML 标签，不要用 # 标题、- 列表、--- 分隔线。解析要点出每个错项错在哪一个条件。',
 ].join('')
 
 function countsByKind<T extends { kind: string }>(items: T[]): HandoutQuizKindCounts {
@@ -180,7 +197,7 @@ async function collectHandoutQuizRounds<T extends { kind: string }>(input: {
     if (totalHandoutQuizCounts(need) <= 0) break
     if (round > 0) {
       input.onProgress?.('有题目和代码的真实结果不一致，或选项不合格，正在补出…')
-      hint = '补出被丢掉的题。代码题先按真实运行核对：const/let 再赋值会抛 TypeError，不能把这种代码标成「赋值成功」或「变成普通对象」。import { 名称 } from "模块" 写在一行，不要把 from 拆开，花括号里不要空一行。四个选项字数必须接近，正确项不得独最长。不要再出已经出现过的题干。'
+      hint = '补出被丢掉的题。代码题先按真实运行核对：const 再赋值会抛 TypeError，不能把这种代码标成「赋值成功」。import { 名称 } from "模块" 写在一行。正确项落在最短、偏短、偏长、最长的次数要接近，不要再集中写成同一档。不要再出已经出现过的题干。'
     }
     const items = await input.ask(need, hint, have)
     have = takeUpToCounts(input.absorb(have, items), input.counts)
@@ -370,7 +387,11 @@ export async function requestComputerHandoutQuiz(input: {
       const raw = await deepseekChatRaw(
         `${user.replace(handoutQuizCountLine(total, input.counts), handoutQuizCountLine(need, batch))}${
           roundPoints.length ? `\n本轮这些考点已经占用，不要再出：${roundPoints.join('、')}` : ''
-        }${splitHint ? `\n${splitHint}` : ''}`,
+        }${splitHint ? `\n${splitHint}` : ''}${
+          handoutLengthRankHint(have, input.counts.choice)
+            ? `\n${handoutLengthRankHint(have, input.counts.choice)}`
+            : ''
+        }`,
         {
           system,
           temperature: have.length ? 0.62 : 0.52,
@@ -395,6 +416,7 @@ export async function requestComputerHandoutQuiz(input: {
       const next = [...have]
       for (const q of extra) {
         if (seen.has(q.fingerprint) || seen.has(normalizeQuizAvoidText(q.stem))) continue
+        if (!choiceLengthRankAllowed(next, q, input.counts.choice)) continue
         seen.add(q.fingerprint)
         seen.add(quizNearKey(q.stem))
         if (q.term) seen.add(`term:${q.kind}:${String(q.term || '').replace(/\s+/g, '')}`)
@@ -514,6 +536,7 @@ export async function requestFrontendHandoutQuiz(input: {
         avoidHint,
         roundPoints.length ? `本轮这些考点已经占用，不要再出：${roundPoints.join('、')}` : '',
         extraAvoid.length ? `已出过的题干不要改写后再出：\n- ${extraAvoid.join('\n- ')}` : '',
+        handoutLengthRankHint(have, input.counts.choice),
       ]
         .filter(Boolean)
         .join('\n')
@@ -547,6 +570,7 @@ export async function requestFrontendHandoutQuiz(input: {
         const key = frontendQuizDedupeKey(q)
         const termKey = `term:${q.kind}:${String(q.term || '').replace(/\s+/g, '')}`
         if (seen.has(key) || seen.has(q.fingerprint)) continue
+        if (!choiceLengthRankAllowed(next, q, input.counts.choice)) continue
         seen.add(key)
         seen.add(q.fingerprint)
         if (q.term) seen.add(termKey)

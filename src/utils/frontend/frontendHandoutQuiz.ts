@@ -7,7 +7,7 @@ import { rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
 import { peelExplanationFromOptions } from '@/utils/quiz/plainHandoutQuiz'
 import { quizStemTooCloseToSeen } from '@/utils/quiz/handoutQuizDiversity'
 import { stripLeadingAnswerEcho } from '@/utils/quiz/stripAnswerEcho'
-import { mcqOptionSurfaceLeakFailure } from '@/utils/chinese/chineseMcqAiFields'
+import { handoutChoiceLengthBiasFailure } from '@/utils/chinese/chineseMcqAiFields'
 import {
   detectHandoutJsProbe,
   frontendQuizAskPattern,
@@ -1110,7 +1110,7 @@ export function parseFrontendQuizAiItem(
   }
   if (correctIndex < 0) correctIndex = reconcileByExplanation(options, correctIndex, explanation)
   if (correctIndex < 0 || correctIndex >= options.length) return null
-  if (kind === 'choice' && (options.length !== 4 || mcqOptionSurfaceLeakFailure(options, correctIndex))) {
+  if (kind === 'choice' && (options.length !== 4 || handoutChoiceLengthBiasFailure(options, correctIndex))) {
     return null
   }
 

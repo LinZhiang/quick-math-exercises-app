@@ -2,7 +2,7 @@ import { rewriteHandoutQuizWording } from '@/utils/quiz/handoutQuizWording'
 import { peelExplanationFromOptions } from '@/utils/quiz/plainHandoutQuiz'
 import { quizStemTooCloseToSeen } from '@/utils/quiz/handoutQuizDiversity'
 import { stripLeadingAnswerEcho } from '@/utils/quiz/stripAnswerEcho'
-import { mcqOptionSurfaceLeakFailure } from '@/utils/chinese/chineseMcqAiFields'
+import { handoutChoiceLengthBiasFailure } from '@/utils/chinese/chineseMcqAiFields'
 
 export type ComputerQuizKind = 'choice' | 'judge' | 'calc' | 'short'
 
@@ -480,7 +480,7 @@ export function parseComputerQuizAiItem(
   // 选择题不用 A/B/C/D 下标：模型常把错误项放第一位却写 correct:"A"
   correctIndex = reconcileByExplanation(options, correctIndex, explanation)
   if (correctIndex < 0 || correctIndex >= options.length) return null
-  if (kind === 'choice' && (options.length !== 4 || mcqOptionSurfaceLeakFailure(options, correctIndex))) {
+  if (kind === 'choice' && (options.length !== 4 || handoutChoiceLengthBiasFailure(options, correctIndex))) {
     return null
   }
 
