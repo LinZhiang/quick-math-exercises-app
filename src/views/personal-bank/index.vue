@@ -36,11 +36,13 @@ import {
   deletePersonalBankCategory,
   deletePersonalBankQuestion,
   deletePersonalBankSub,
+  filterPersonalBankQuestionsByEnteredRange,
   filterPersonalBankQuestionsByScope,
   isOpenChoiceQuestion,
   listPersonalBankCategories,
   movePersonalBankQuestion,
   personalBankChoiceModeOf,
+  personalBankEnteredDateKey,
   personalBankModeId,
   personalBankQuestionTypeLabel,
   PERSONAL_BANK_CHOICE_MODES,
@@ -105,10 +107,49 @@ const CHOICE_OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const
 const exportContentMode = ref<'questions' | 'all'>('all')
 const exportTreeRef = ref<{ setCheckedKeys: (keys: string[]) => void; getCheckedKeys: (leafOnly?: boolean) => string[] } | null>(null)
 
-const exportTree = computed(() => buildPersonalBankExportTree(categories.value))
+const enteredRange = ref<[string, string] | null>(null)
+const enteredRangeQuery = computed(() => {
+  const range = enteredRange.value
+  if (!range?.[0] || !range[1]) return null
+  return { from: range[0], to: range[1] }
+})
+const enteredRangeActive = computed(() => enteredRangeQuery.value != null)
+const enteredShortcuts = [
+  {
+    text: '今天',
+    value: () => {
+      const day = new Date()
+      return [day, day]
+    },
+  },
+  {
+    text: '近7天',
+    value: () => {
+      const end = new Date()
+      const start = new Date()
+      start.setDate(start.getDate() - 6)
+      return [start, end]
+    },
+  },
+  {
+    text: '近30天',
+    value: () => {
+      const end = new Date()
+      const start = new Date()
+      start.setDate(start.getDate() - 29)
+      return [start, end]
+    },
+  },
+]
+const exportTree = computed(() => buildPersonalBankExportTree(categories.value, enteredRangeQuery.value))
 const exportDefaultKeys = computed(() => allPersonalBankExportLeafIds(categories.value))
-const canExport = computed(() =>
+const bankHasQuestions = computed(() =>
   categories.value.some((c) => c.subs.some((s) => s.questions.length)),
+)
+const canExport = computed(() =>
+  categories.value.some((c) =>
+    c.subs.some((s) => filterPersonalBankQuestionsByEnteredRange(s.questions, enteredRangeQuery.value).length > 0),
+  ),
 )
 
 const form = reactive({
@@ -172,9 +213,12 @@ watch(
 )
 
 const questions = computed(() => activeSub.value?.questions ?? [])
-const hasShortAnswer = computed(() => questions.value.some((q) => q.type === 'short-answer'))
-const hasChoice = computed(() => questions.value.some((q) => q.type === 'choice'))
-const quizPaper = computed(() => filterPersonalBankQuestionsByScope(questions.value, quizScope.value))
+const visibleQuestions = computed(() =>
+  filterPersonalBankQuestionsByEnteredRange(questions.value, enteredRangeQuery.value),
+)
+const hasShortAnswer = computed(() => visibleQuestions.value.some((q) => q.type === 'short-answer'))
+const hasChoice = computed(() => visibleQuestions.value.some((q) => q.type === 'choice'))
+const quizPaper = computed(() => filterPersonalBankQuestionsByScope(visibleQuestions.value, quizScope.value))
 const quizHeading = computed(() =>
   activeCategory.value && activeSub.value
     ? `${activeCategory.value.name} · ${activeSub.value.name}`
@@ -185,7 +229,7 @@ const formTitle = computed(() => (editingId.value ? '修改题目' : '新建题�
 const detailQuestion = computed(
   () => questions.value.find((q) => q.id === detailId.value) ?? null,
 )
-const detailIndex = computed(() => questions.value.findIndex((q) => q.id === detailId.value))
+const detailIndex = computed(() => visibleQuestions.value.findIndex((q) => q.id === detailId.value))
 const pageTitle = computed(() => {
   if (photoOpen.value) {
     const upload = photoIntent.value === 'upload'
@@ -403,8 +447,12 @@ async function onCreateCategory() {
 }
 
 async function openExport() {
-  if (!canExport.value) {
+  if (!bankHasQuestions.value) {
     ElMessage.warning('请先在小类里添加题目')
+    return
+  }
+  if (!canExport.value) {
+    ElMessage.warning('该录入时间范围内没有题目')
     return
   }
   exportContentMode.value = 'all'
@@ -427,7 +475,10 @@ async function confirmExport() {
     const { questionCount, filename } = await exportPersonalBankToWord(
       categories.value,
       leafIds,
-      { includeAnswers: exportContentMode.value === 'all' },
+      {
+        includeAnswers: exportContentMode.value === 'all',
+        enteredRange: enteredRangeQuery.value,
+      },
       (text) => {
         exportBusyText.value = text
       },
@@ -534,8 +585,19 @@ function openSub(cat: PersonalBankCategory, subId: string) {
   pushBank({ categoryId: cat.id, subId })
 }
 
-function categoryQuestionCount(cat: PersonalBankCategory) {
+function categoryQuestionTotal(cat: PersonalBankCategory) {
   return cat.subs.reduce((n, s) => n + s.questions.length, 0)
+}
+
+function categoryQuestionCount(cat: PersonalBankCategory) {
+  return cat.subs.reduce(
+    (n, s) => n + filterPersonalBankQuestionsByEnteredRange(s.questions, enteredRangeQuery.value).length,
+    0,
+  )
+}
+
+function subQuestionCount(questionsInSub: PersonalBankQuestion[]) {
+  return filterPersonalBankQuestionsByEnteredRange(questionsInSub, enteredRangeQuery.value).length
 }
 
 function onCategoryCommand(cmd: string | number | object, cat: PersonalBankCategory) {
@@ -640,7 +702,7 @@ function openQuestionDetail(q: PersonalBankQuestion) {
 
 function shiftDetail(dir: -1 | 1) {
   const i = detailIndex.value + dir
-  const q = questions.value[i]
+  const q = visibleQuestions.value[i]
   if (!q) return
   answerOpen.value = false
   pushBank({ view: 'detail', qid: q.id, replace: true })
@@ -986,6 +1048,19 @@ async function confirmMoveQuestion() {
     <div v-if="!viewingSub" class="personal-bank-body">
       <div class="personal-bank-toolbar">
         <el-button type="primary" @click="onCreateCategory">新建大类</el-button>
+        <label class="personal-bank-entered">
+          <span class="personal-bank-entered__label">录入时间</span>
+          <el-date-picker
+            v-model="enteredRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            :shortcuts="enteredShortcuts"
+            clearable
+          />
+        </label>
         <el-button :disabled="!canExport" @click="openExport">导出 Word</el-button>
       </div>
       <p v-if="!categories.length" class="personal-bank-empty">
@@ -1002,7 +1077,11 @@ async function confirmMoveQuestion() {
             <button type="button" class="pb-nav-cat__btn" @click="toggleCategory(cat)">
               <el-icon class="pb-nav-cat__caret" :size="14"><ArrowRight /></el-icon>
               <span class="pb-nav-cat__name">{{ cat.name }}</span>
-              <span class="pb-nav-cat__meta">{{ cat.subs.length }} 个小类 · {{ categoryQuestionCount(cat) }} 题</span>
+              <span class="pb-nav-cat__meta">
+                {{ cat.subs.length }} 个小类 ·
+                <template v-if="enteredRangeActive">筛选后 {{ categoryQuestionCount(cat) }} / {{ categoryQuestionTotal(cat) }} 题</template>
+                <template v-else>{{ categoryQuestionTotal(cat) }} 题</template>
+              </span>
             </button>
             <el-dropdown trigger="click" @command="categoryCommandHandler(cat)">
               <button type="button" class="pb-nav-more" aria-label="大类操作" @click.stop>
@@ -1022,7 +1101,11 @@ async function confirmMoveQuestion() {
             <li v-for="sub in cat.subs" :key="sub.id" class="pb-nav-sub">
               <button type="button" class="pb-nav-sub__btn" @click="openSub(cat, sub.id)">
                 <span class="pb-nav-sub__name">{{ sub.name }}</span>
-                <span class="pb-nav-sub__count">{{ sub.questions.length }}</span>
+                <span class="pb-nav-sub__count">{{
+                  enteredRangeActive
+                    ? `${subQuestionCount(sub.questions)}/${sub.questions.length}`
+                    : sub.questions.length
+                }}</span>
               </button>
               <el-dropdown trigger="click" @command="subCommandHandler(cat, sub.id, sub.name)">
                 <button type="button" class="pb-nav-more pb-nav-more--sub" aria-label="小类操作" @click.stop>
@@ -1333,11 +1416,11 @@ async function confirmMoveQuestion() {
         <el-button size="small" text :disabled="detailIndex <= 0" @click="shiftDetail(-1)">
           ‹ 上一题
         </el-button>
-        <span>第 {{ detailIndex + 1 }} / {{ questions.length }} 题</span>
+        <span>第 {{ detailIndex + 1 }} / {{ visibleQuestions.length }} 题</span>
         <el-button
           size="small"
           text
-          :disabled="detailIndex < 0 || detailIndex >= questions.length - 1"
+          :disabled="detailIndex < 0 || detailIndex >= visibleQuestions.length - 1"
           @click="shiftDetail(1)"
         >
           下一题 ›
@@ -1400,10 +1483,23 @@ async function confirmMoveQuestion() {
       <div class="personal-bank-toolbar personal-bank-toolbar--row">
         <el-button type="primary" @click="openCreateQuestion">新建题目</el-button>
         <el-button type="primary" plain @click="openPhotoSort">拍照整理</el-button>
+        <label class="personal-bank-entered">
+          <span class="personal-bank-entered__label">录入时间</span>
+          <el-date-picker
+            v-model="enteredRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            :shortcuts="enteredShortcuts"
+            clearable
+          />
+        </label>
         <el-radio-group v-model="quizScope" class="personal-bank-toolbar__scope">
           <el-radio-button value="short-answer" :disabled="!hasShortAnswer">简答题</el-radio-button>
           <el-radio-button value="choice" :disabled="!hasChoice">选择题</el-radio-button>
-          <el-radio-button value="all" :disabled="!questions.length">都做</el-radio-button>
+          <el-radio-button value="all" :disabled="!visibleQuestions.length">都做</el-radio-button>
         </el-radio-group>
         <div v-if="quizNeedsChoiceAi" class="pb-ai-switch pb-ai-switch--inline">
           <span class="pb-ai-switch__label">选择题生成</span>
@@ -1419,10 +1515,17 @@ async function confirmMoveQuestion() {
       <p v-if="!questions.length" class="personal-bank-empty">
         还没有题目。可建简答题、定项选择题（选项固定）或非定项选择题（测验时再生成干扰项）。拍照整理一次可识别多道题。
       </p>
-      <ul v-else class="personal-bank-qs">
-        <li v-for="q in questions" :key="q.id" class="personal-bank-q">
+      <p v-else-if="!visibleQuestions.length" class="personal-bank-empty">该录入时间范围内没有题目。</p>
+      <template v-else>
+      <p class="personal-bank-q__meta">
+        共 {{ questions.length }} 题
+        <template v-if="enteredRangeActive"> · 录入时间筛选后 {{ visibleQuestions.length }} 题</template>
+      </p>
+      <ul class="personal-bank-qs">
+        <li v-for="q in visibleQuestions" :key="q.id" class="personal-bank-q">
           <button type="button" class="personal-bank-q__main" @click="openQuestionDetail(q)">
             <span class="personal-bank-q__title">{{ q.title }}</span>
+            <span class="personal-bank-q__when">录入 {{ personalBankEnteredDateKey(q.createdAt) || '未记录' }}</span>
           </button>
           <div class="personal-bank-q__actions">
             <el-button
@@ -1439,6 +1542,7 @@ async function confirmMoveQuestion() {
           </div>
         </li>
       </ul>
+      </template>
     </div>
 
     <el-dialog
@@ -1449,7 +1553,12 @@ async function confirmMoveQuestion() {
       :close-on-press-escape="!exportBusy"
       :show-close="!exportBusy"
     >
-      <p class="pb-export__hint">勾选要导出的大类 / 小类，导出为 Word（.docx）。整库 JSON 请用右上角「导出」。定项选择题用原选项；非定项会先用豆包补干扰项。</p>
+      <p class="pb-export__hint">
+        勾选要导出的大类 / 小类，导出为 Word（.docx）。整库 JSON 请用右上角「导出」。定项选择题用原选项；非定项会先用豆包补干扰项。
+        <template v-if="enteredRangeActive && enteredRange">
+          当前只导出 {{ enteredRange[0] }} 至 {{ enteredRange[1] }} 录入的题目。
+        </template>
+      </p>
       <el-radio-group v-model="exportContentMode" class="pb-export__mode" :disabled="exportBusy">
         <el-radio value="questions">仅题目</el-radio>
         <el-radio value="all">题目 + 答案解析</el-radio>
@@ -1594,6 +1703,26 @@ async function confirmMoveQuestion() {
   margin-bottom: 14px;
   width: 100%;
   min-width: 0;
+}
+
+.personal-bank-entered {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.personal-bank-entered__label {
+  flex: 0 0 auto;
+  font-size: 13px;
+  color: var(--app-text-muted);
+  white-space: nowrap;
+}
+
+.personal-bank-entered :deep(.el-date-editor) {
+  width: min(100%, 16.5rem);
+  box-sizing: border-box;
 }
 
 .personal-bank-toolbar--row :deep(.el-button) {
@@ -1835,7 +1964,9 @@ async function confirmMoveQuestion() {
   -webkit-appearance: none;
   flex: 1 1 auto;
   min-width: 0;
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   padding: 6px 0;
   border: none;
   background: transparent;
@@ -1844,6 +1975,13 @@ async function confirmMoveQuestion() {
   font: inherit;
   color: inherit;
   cursor: pointer;
+}
+
+.personal-bank-q__when {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--app-text-muted);
 }
 
 .personal-bank-q__title {

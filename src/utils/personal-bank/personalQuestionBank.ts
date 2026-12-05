@@ -524,3 +524,42 @@ export function filterPersonalBankQuestionsByScope(
   if (scope === 'all') return [...questions]
   return questions.filter((q) => q.type === scope)
 }
+
+export type PersonalBankEnteredRange = {
+  from?: string
+  to?: string
+} | null
+
+/** 题目写入题库当天，按本机日期 YYYY-MM-DD。 */
+export function personalBankEnteredDateKey(createdAt: number): string {
+  const ms = Number(createdAt)
+  if (!Number.isFinite(ms) || ms <= 0) return ''
+  const d = new Date(ms)
+  if (Number.isNaN(d.getTime())) return ''
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+/** 按录入题库的日期筛选，起止都含当天。未设范围时原样返回。 */
+export function filterPersonalBankQuestionsByEnteredRange(
+  questions: PersonalBankQuestion[],
+  range?: PersonalBankEnteredRange,
+): PersonalBankQuestion[] {
+  let from = String(range?.from || '').trim()
+  let to = String(range?.to || '').trim()
+  if (from && to && from > to) {
+    const swap = from
+    from = to
+    to = swap
+  }
+  if (!from && !to) return questions
+  return questions.filter((q) => {
+    const key = personalBankEnteredDateKey(q.createdAt)
+    if (!key) return false
+    if (from && key < from) return false
+    if (to && key > to) return false
+    return true
+  })
+}

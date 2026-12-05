@@ -11,8 +11,10 @@ import {
 import { generatePersonalBankChoiceOptions } from '@/utils/personal-bank/personalBankChoiceAi'
 import { bodyParagraph, htmlToDocxBlocks, htmlToInlineChildren, textRun } from '@/utils/personal-bank/personalBankDocxHtml'
 import {
+  filterPersonalBankQuestionsByEnteredRange,
   personalBankQuestionTypeLabel,
   type PersonalBankCategory,
+  type PersonalBankEnteredRange,
   type PersonalBankQuestion,
   type PersonalBankSubCategory,
 } from '@/utils/personal-bank/personalQuestionBank'
@@ -30,6 +32,8 @@ export type PersonalBankExportNode = {
 
 export type PersonalBankExportOptions = {
   includeAnswers: boolean
+  /** 只导出该日期范围内录入的题目；不传则导出勾选范围内的全部题目 */
+  enteredRange?: PersonalBankEnteredRange
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const
@@ -48,14 +52,22 @@ function cnNum(n: number): string {
   return String(v)
 }
 
-export function buildPersonalBankExportTree(categories: PersonalBankCategory[]): PersonalBankExportNode[] {
+export function buildPersonalBankExportTree(
+  categories: PersonalBankCategory[],
+  range?: PersonalBankEnteredRange,
+): PersonalBankExportNode[] {
   return categories.map((cat) => ({
     id: `cat:${cat.id}`,
     label: cat.name,
-    children: cat.subs.map((sub) => ({
-      id: subKey(cat.id, sub.id),
-      label: `${sub.name}（${sub.questions.length} 题）`,
-    })),
+    children: cat.subs.map((sub) => {
+      const matched = filterPersonalBankQuestionsByEnteredRange(sub.questions, range).length
+      const total = sub.questions.length
+      const countLabel = range?.from || range?.to ? `${matched}/${total} 题` : `${total} 题`
+      return {
+        id: subKey(cat.id, sub.id),
+        label: `${sub.name}（${countLabel}）`,
+      }
+    }),
   }))
 }
 
@@ -249,8 +261,17 @@ export async function exportPersonalBankToWord(
   const includeAnswers = options.includeAnswers !== false
   const selected = collectSelected(categories, leafIds)
   if (!selected.length) throw new Error('请至少勾选一个小类')
-  const questions: PersonalBankQuestion[] = selected.flatMap((row) => row.sub.questions)
-  if (!questions.length) throw new Error('勾选范围内没有题目')
+  const groups = selected
+    .map(({ category, sub }) => ({
+      category,
+      sub,
+      questions: filterPersonalBankQuestionsByEnteredRange(sub.questions, options.enteredRange),
+    }))
+    .filter((row) => row.questions.length)
+  const questions: PersonalBankQuestion[] = groups.flatMap((row) => row.questions)
+  if (!questions.length) {
+    throw new Error(options.enteredRange?.from || options.enteredRange?.to ? '该录入时间范围内没有题目' : '勾选范围内没有题目')
+  }
 
   const choiceQs = questions.filter((q) => q.type === 'choice')
   let choiceMap = new Map<string, { optionsHtml: string[]; correctIndex: number }>()
@@ -270,14 +291,14 @@ export async function exportPersonalBankToWord(
   let chapterIndex = 0
   let lastCat = ''
   let sectionIndex = 0
-  for (const { category, sub } of selected) {
+  for (const { category, sub, questions: subQuestions } of groups) {
     if (category.name !== lastCat) {
       chapterIndex += 1
       lastCat = category.name
       sectionIndex = 0
     }
     sectionIndex += 1
-    for (const q of sub.questions) {
+    for (const q of subQuestions) {
       index += 1
       numbered.push({
         index,
